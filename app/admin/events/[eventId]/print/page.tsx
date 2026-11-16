@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getEventExport, sharedLabel } from "@/lib/eventExport";
+import { placeLabeller, statusFootnote } from "@/lib/leaguePlaces";
 import { formatEventDate } from "@/lib/events";
 import PrintButton from "./PrintButton";
 
@@ -40,7 +41,9 @@ export default async function PrintEventPage({
       {data.races.length === 0 && <p className="text-gray-600">No races to print.</p>}
 
       {data.races.map((race, i) => {
-        const pos = sharedLabel(race.individual.map((r) => r.position));
+        const pos = placeLabeller(race.individual.map((r) => ({ place: r.leaguePlace, status: r.status })));
+        const showTicket = race.individual.some((r) => r.status === "non_competitive");
+        const footnote = statusFootnote(race.individual.map((r) => r.status));
         const rank = sharedLabel(race.teams.map((t) => t.rank));
         return (
           <section key={race.id} className={i > 0 ? "break-before-page pt-4" : ""}>
@@ -65,6 +68,7 @@ export default async function PrintEventPage({
                   <thead>
                     <tr className="border-b text-left">
                       <th className="py-1 pr-2">Pos</th>
+                      {showTicket && <th className="py-1 pr-2">Ticket</th>}
                       <th className="py-1 pr-2">Runner</th>
                       <th className="py-1">School</th>
                     </tr>
@@ -72,13 +76,15 @@ export default async function PrintEventPage({
                   <tbody>
                     {race.individual.map((r) => (
                       <tr key={r.runnerId} className="border-b border-gray-100 break-inside-avoid">
-                        <td className="py-0.5 pr-2">{pos(r.position)}</td>
+                        <td className="py-0.5 pr-2">{pos(r.leaguePlace, r.status)}</td>
+                        {showTicket && <td className="py-0.5 pr-2">{r.position ?? ""}</td>}
                         <td className="py-0.5 pr-2">{r.runnerName}</td>
                         <td className="py-0.5">{r.schoolName}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                {footnote && <p className="mt-1 text-xs text-gray-600">{footnote}</p>}
 
                 <table className="text-sm">
                   <thead>

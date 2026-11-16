@@ -21,7 +21,9 @@ export function isValidPosition(position: number): boolean {
   return Number.isInteger(position) && position >= 1 && position <= MAX_POSITION;
 }
 
-export type IssueRow = { id: string; position: number };
+/** DNFs (null position) are ignored: they hold no place. Non-competitive runners do
+ * count — they hold the ticket number they were handed. */
+export type IssueRow = { id: string; position: number | null };
 /** `runnerCount` (ties only): how many runners shared the place when the tie was
  * accepted. A later runner landing on the same place re-opens it. Null = accepted
  * before counts were recorded, which covers any number. */
@@ -62,6 +64,7 @@ export function findRaceIssues(rows: IssueRow[], acks: PositionAck[] = []): Race
 
   const byPosition = new Map<number, string[]>();
   for (const row of rows) {
+    if (row.position === null) continue;
     const list = byPosition.get(row.position) ?? [];
     list.push(row.id);
     byPosition.set(row.position, list);
@@ -79,7 +82,7 @@ export function findRaceIssues(rows: IssueRow[], acks: PositionAck[] = []): Race
     }));
 
   // Every place from 1 up to the last one claimed should belong to someone.
-  const maxPosition = rows.reduce((max, r) => Math.max(max, r.position), 0);
+  const maxPosition = rows.reduce((max, r) => Math.max(max, r.position ?? 0), 0);
   const gaps: GapIssue[] = [];
   for (let p = 1; p < maxPosition; p++) {
     if (!byPosition.has(p)) {

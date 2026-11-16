@@ -65,7 +65,12 @@ export default async function SchoolResultsPage({ params }: { params: { slug: st
                   )}
                 </div>
                 <p className="mt-1 text-sm text-gray-700">
-                  {race.runners.map((r) => `${ordinal(r.position)} ${r.runnerName}`).join(" · ")}
+                  {race.runners
+                    .map(
+                      (r) =>
+                        `${r.position === null ? (r.status === "dnf" ? "DNF" : "NC") : ordinal(r.position)} ${r.runnerName}`
+                    )
+                    .join(" · ")}
                 </p>
                 <p className="mt-1 text-sm text-blue-600">Full results →</p>
               </Link>

@@ -121,3 +121,15 @@ describe("school / race readiness", () => {
     expect(schoolEventProgress([])).toBe("done");
   });
 });
+
+describe("findRaceIssues with DNFs", () => {
+  it("ignores runners with no place", () => {
+    const issues = findRaceIssues([
+      { id: "a", position: 1 },
+      { id: "b", position: null },
+      { id: "c", position: null },
+      { id: "d", position: 2 },
+    ]);
+    expect(issues.openCount).toBe(0);
+  });
+});

@@ -42,6 +42,7 @@ async function fetchLiveResultRows(db: Tx, raceId: string): Promise<ResultRow[]>
       schoolId: results.schoolId,
       schoolName: schools.name,
       position: results.position,
+      status: results.status,
     })
     .from(results)
     .innerJoin(runners, eq(results.runnerId, runners.id))
@@ -94,7 +95,9 @@ export async function publishRace(raceId: string): Promise<void> {
           runnerName: r.runnerName,
           schoolId: r.schoolId,
           schoolName: r.schoolName,
-          position: r.position,
+          position: r.leaguePlace,
+          finishPosition: r.position,
+          status: r.status,
           publishedAt,
         }))
       );

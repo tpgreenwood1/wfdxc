@@ -8,6 +8,7 @@ import {
   runners,
   schools,
 } from "@/db/schema";
+import type { ResultStatus } from "./types";
 
 const SIMILARITY_THRESHOLD = 0.3;
 // word_similarity(query, name) scores how well the query matches *any substring* of
@@ -297,7 +298,9 @@ export type RunnerHistoryRow = {
   raceStatus: string;
   eventName: string;
   eventDate: string;
-  position: number;
+  /** Finish ticket; null for a DNF. */
+  position: number | null;
+  status: ResultStatus;
   schoolId: string;
   schoolName: string;
 };
@@ -309,7 +312,7 @@ export async function getRunnerHistory(runnerId: string): Promise<RunnerHistoryR
   const result = await db.execute<RunnerHistoryRow>(sql`
     select res.id as "resultId", ra.id as "raceId", ra.year_group as "yearGroup",
       ra.gender as gender, ra.status as "raceStatus", e.name as "eventName",
-      e.date::text as "eventDate", res.position as position,
+      e.date::text as "eventDate", res.position as position, res.status as status,
       res.school_id as "schoolId", s.name as "schoolName"
     from results res
     join races ra on ra.id = res.race_id

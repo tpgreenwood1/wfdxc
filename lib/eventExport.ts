@@ -4,13 +4,13 @@ import { events, races, results, runners, schools } from "@/db/schema";
 import { isUuid } from "./ids";
 import { raceLabel, sortRaces } from "./raceLabels";
 import { computeIndividualResults, computeTeamResults } from "./scoring";
-import type { ResultRow, TeamResult } from "./types";
+import type { IndividualResult, ResultRow, TeamResult } from "./types";
 
 export type ExportRace = {
   id: string;
   label: string;
   status: "open" | "closed" | "cancelled";
-  individual: ResultRow[];
+  individual: IndividualResult[];
   teams: TeamResult[];
 };
 
@@ -57,6 +57,7 @@ export async function getEventExport(
       schoolId: results.schoolId,
       schoolName: schools.name,
       position: results.position,
+      status: results.status,
     })
     .from(results)
     .innerJoin(runners, eq(results.runnerId, runners.id))

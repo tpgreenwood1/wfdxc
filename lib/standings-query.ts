@@ -36,6 +36,8 @@ export async function getSeasonStandings(
         eq(publishedIndividualResults.seasonId, seasonId),
         eq(publishedIndividualResults.yearGroup, yearGroup),
         eq(publishedIndividualResults.gender, gender),
+        // Non-competitive runs and DNFs don't count towards standings or races completed.
+        eq(publishedIndividualResults.status, "finished"),
         ne(races.status, "cancelled")
       )
     );
@@ -44,7 +46,7 @@ export async function getSeasonStandings(
   // accrue standings rows, so rows with a null runnerId are excluded here.
   const withRunner = rows.filter(
     (r): r is { runnerId: string; runnerName: string; position: number } =>
-      r.runnerId !== null
+      r.runnerId !== null && r.position !== null
   );
 
   return computeSeasonStandings(withRunner, season.minRacesRequired);

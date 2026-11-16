@@ -198,7 +198,9 @@ function RaceCard({ race, eventId }: { race: BoardRace; eventId: string }) {
       </div>
       {race.status !== "cancelled" && (
         <p className="text-sm text-gray-700">
-          {race.entries} runner{race.entries === 1 ? "" : "s"} · {confirmedCount} schools confirmed
+          {race.entries} runner{race.entries === 1 ? "" : "s"}
+          {race.nonCompetitive > 0 && ` (${race.nonCompetitive} non-competitive)`}
+          {race.dnf > 0 && ` · ${race.dnf} DNF`} · {confirmedCount} schools confirmed
           {stateCounts.entering > 0 && ` · ${stateCounts.entering} entering`}
           {stateCounts.not_started > 0 && (
             <span className="text-amber-800"> · {stateCounts.not_started} nothing yet</span>

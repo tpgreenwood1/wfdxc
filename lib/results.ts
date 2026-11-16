@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { races, raceSchoolStatus, results, runners, schools } from "@/db/schema";
 import { quickAddRunner } from "./runners";
@@ -9,6 +9,7 @@ import {
   type RunnerRaceHint,
   type RunnerRaceHistoryRow,
 } from "./raceFit";
+import type { ResultStatus } from "./types";
 
 export type RosterRunner = {
   id: string;
@@ -46,8 +47,13 @@ export type SubmittedResult = {
   id: string;
   runnerId: string;
   runnerName: string;
-  position: number;
+  /** Finish ticket number; null for a DNF. */
+  position: number | null;
+  status: ResultStatus;
 };
+
+/** DNFs (no position) sort after everyone who finished. */
+const byFinishOrder = sql`${results.position} asc nulls last`;
 
 export async function getResultsForSchoolInRace(
   raceId: string,
@@ -60,11 +66,12 @@ export async function getResultsForSchoolInRace(
       runnerId: results.runnerId,
       runnerName: runners.name,
       position: results.position,
+      status: results.status,
     })
     .from(results)
     .innerJoin(runners, eq(results.runnerId, runners.id))
     .where(and(eq(results.raceId, raceId), eq(results.schoolId, schoolId)))
-    .orderBy(results.position);
+    .orderBy(byFinishOrder, asc(runners.name));
 }
 
 /**
@@ -97,6 +104,9 @@ export async function getRunnerRaceHints(
     join events e on e.id = ra.event_id
     where res.race_id <> ${raceId}
       and ra.status <> 'cancelled'
+      -- A non-competitive run is often deliberately in the "wrong" race, so it says
+      -- nothing about which race the child belongs in.
+      and res.status <> 'non_competitive'
       and e.date <= ${current.eventDate}::date
       and res.runner_id in (
         select id from runners where school_id = ${schoolId} and retired_at is null
@@ -111,7 +121,8 @@ export async function upsertResult(input: {
   raceId: string;
   runnerId: string;
   schoolId: string;
-  position: number;
+  position: number | null;
+  status: ResultStatus;
   submittedBy: string;
 }): Promise<{ id: string }> {
   const db = getDb();
@@ -122,6 +133,7 @@ export async function upsertResult(input: {
       target: [results.raceId, results.runnerId],
       set: {
         position: input.position,
+        status: input.status,
         schoolId: input.schoolId,
         submittedBy: input.submittedBy,
         updatedAt: new Date(),
@@ -161,10 +173,29 @@ export async function deleteResultForSchool(
 export type SaveResultRow = {
   runnerId: string | null;
   newRunnerName?: string;
-  position: number;
+  /** Null exactly when status is 'dnf'. */
+  position: number | null;
+  /** Defaults to 'finished'. */
+  status?: ResultStatus;
 };
 
 export { isValidPosition } from "./raceIssues";
+
+const RESULT_STATUSES: ResultStatus[] = ["finished", "non_competitive", "dnf"];
+
+/** Checks a status + position pair: a DNF has no place, anyone else needs one. Returns
+ * the cleaned pair, or an error message for the teacher/admin. */
+export function validateResultEntry(
+  position: number | null,
+  status: ResultStatus = "finished"
+): { position: number | null; status: ResultStatus } | { error: string } {
+  if (!RESULT_STATUSES.includes(status)) return { error: "Unknown result type." };
+  if (status === "dnf") return { position: null, status };
+  if (position === null || !isValidPosition(position)) {
+    return { error: `Position must be a whole number from 1 to ${MAX_POSITION}.` };
+  }
+  return { position, status };
+}
 
 /** The teacher-entry save path, shared by the per-race token form and the school home
  * page. Saves one row at a time (the form autosaves each runner as their position is
@@ -180,9 +211,8 @@ export async function saveSchoolResult(input: {
   submittedBy?: string;
 }): Promise<SubmittedResult> {
   const { row } = input;
-  if (!isValidPosition(row.position)) {
-    throw new Error(`Position must be a whole number from 1 to ${MAX_POSITION}.`);
-  }
+  const entry = validateResultEntry(row.position, row.status);
+  if ("error" in entry) throw new Error(entry.error);
 
   const db = getDb();
   let runnerId: string;
@@ -227,7 +257,8 @@ export async function saveSchoolResult(input: {
       raceId: input.raceId,
       runnerId,
       schoolId: input.schoolId,
-      position: row.position,
+      position: entry.position,
+      status: entry.status,
       submittedBy: input.submittedBy ?? input.schoolName,
     }),
     // A school that said "no runners" and then enters one clearly did have runners.
@@ -242,7 +273,7 @@ export async function saveSchoolResult(input: {
       ),
   ]);
 
-  return { id: saved.id, runnerId, runnerName, position: row.position };
+  return { id: saved.id, runnerId, runnerName, position: entry.position, status: entry.status };
 }
 
 /** How many runners this school has entered in each race of the event — drives the
@@ -298,7 +329,9 @@ export type AdminResultRow = {
   runnerName: string;
   schoolId: string;
   schoolName: string;
-  position: number;
+  /** Finish ticket number; null for a DNF. */
+  position: number | null;
+  status: ResultStatus;
 };
 
 export async function getRaceResultsForAdmin(
@@ -313,12 +346,13 @@ export async function getRaceResultsForAdmin(
       schoolId: results.schoolId,
       schoolName: schools.name,
       position: results.position,
+      status: results.status,
     })
     .from(results)
     .innerJoin(runners, eq(results.runnerId, runners.id))
     .innerJoin(schools, eq(results.schoolId, schools.id))
     .where(eq(results.raceId, raceId))
-    .orderBy(results.position);
+    .orderBy(byFinishOrder, asc(runners.name));
   return rows;
 }
 

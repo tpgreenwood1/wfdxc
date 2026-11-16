@@ -20,7 +20,8 @@ export type SummaryIndividualRow = {
   runnerName: string;
   schoolId: string | null;
   schoolName: string;
-  position: number;
+  /** League place; null for non-competitive runners and DNFs (counted, never placed). */
+  position: number | null;
 };
 
 export type SummaryTeamRow = {
@@ -98,7 +99,9 @@ export function ordinal(n: number): string {
  * it (1, 1, 3) or the race simply had fewer runners.
  */
 function individualPodium(rows: SummaryIndividualRow[]): PodiumRunner[] {
-  const sorted = [...rows].sort((a, b) => a.position - b.position);
+  const sorted = rows
+    .filter((r): r is SummaryIndividualRow & { position: number } => r.position !== null)
+    .sort((a, b) => a.position - b.position);
   const lastPosition = sorted.at(-1)?.position ?? 0;
 
   const podium: PodiumRunner[] = [];

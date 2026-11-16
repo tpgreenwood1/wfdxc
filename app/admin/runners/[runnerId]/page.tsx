@@ -4,7 +4,7 @@ import { getDb } from "@/db/client";
 import { schools } from "@/db/schema";
 import { getRunnerDetail, getRunnerHistory } from "@/lib/runners";
 import { raceLabel } from "@/lib/races";
-import { ordinal } from "@/lib/raceIssues";
+import { describeEntry } from "@/lib/leaguePlaces";
 import { formatEventDate } from "@/lib/events";
 import { isUuid } from "@/lib/ids";
 import StatusBadge from "@/app/components/StatusBadge";
@@ -128,7 +128,7 @@ export default async function AdminRunnerPage({ params }: { params: { runnerId: 
                   <StatusBadge status={h.raceStatus} />
                 </div>
                 <p className="text-sm text-gray-600">
-                  {formatEventDate(h.eventDate)} · {ordinal(h.position)}
+                  {formatEventDate(h.eventDate)} · {describeEntry(h.position, h.status)}
                 </p>
                 <form action={setResultSchoolAction} className="flex flex-wrap items-center gap-2 text-sm">
                   <input type="hidden" name="runnerId" value={runner.id} />

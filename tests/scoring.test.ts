@@ -1,12 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { computeIndividualResults, computeTeamResults } from "@/lib/scoring";
-import type { ResultRow } from "@/lib/types";
+import type { ResultRow, ResultStatus } from "@/lib/types";
 
 function row(
   runnerId: string,
   schoolId: string,
-  position: number,
-  schoolName = schoolId
+  position: number | null,
+  schoolName = schoolId,
+  status: ResultStatus = position === null ? "dnf" : "finished"
 ): ResultRow {
   return {
     runnerId,
@@ -14,8 +15,12 @@ function row(
     schoolId,
     schoolName,
     position,
+    status,
   };
 }
+
+const nc = (runnerId: string, schoolId: string, position: number) =>
+  row(runnerId, schoolId, position, schoolId, "non_competitive");
 
 describe("computeIndividualResults", () => {
   it("sorts by position ascending", () => {
@@ -112,5 +117,44 @@ describe("computeTeamResults", () => {
     expect(a.rank).toBe(1);
     expect(b.rank).toBe(1);
     expect(c.rank).toBe(3);
+  });
+});
+
+describe("non-competitive runners and DNFs", () => {
+  it("lists everyone in finish order with DNFs last, and bumps runners behind an NC up", () => {
+    const rows = [
+      row("d", "S1", 4),
+      row("x", "S2", null),
+      nc("c", "S2", 3),
+      row("a", "S1", 1),
+      row("b", "S2", 2),
+    ];
+    const result = computeIndividualResults(rows);
+    expect(result.map((r) => [r.runnerId, r.leaguePlace])).toEqual([
+      ["a", 1],
+      ["b", 2],
+      ["c", null],
+      ["d", 3],
+      ["x", null],
+    ]);
+  });
+
+  it("scores teams on league places, ignoring NC runners and DNFs", () => {
+    const rows = [
+      nc("a1", "A", 1),
+      row("b1", "B", 2), // league 1st
+      row("a2", "A", 3), // league 2nd
+      row("b2", "B", null),
+    ];
+    const teams = computeTeamResults(rows);
+    expect(teams).toEqual([
+      { schoolId: "B", schoolName: "B", scoringCount: 1, scoreSum: 1, rank: 1 },
+      { schoolId: "A", schoolName: "A", scoringCount: 1, scoreSum: 2, rank: 2 },
+    ]);
+  });
+
+  it("a school with only NC / DNF runners fields no team", () => {
+    const teams = computeTeamResults([nc("a1", "A", 1), row("a2", "A", null), row("b1", "B", 2)]);
+    expect(teams.map((t) => t.schoolId)).toEqual(["B"]);
   });
 });

@@ -20,6 +20,8 @@ import {
   type PositionAck,
 } from "@/lib/raceIssues";
 import AutoRefresh from "@/app/components/AutoRefresh";
+import { describeEntry, leaguePlaces } from "@/lib/leaguePlaces";
+import type { ResultStatus } from "@/lib/types";
 import {
   applySteps,
   invertSteps,
@@ -36,12 +38,16 @@ import {
   createRunnerAction,
   deleteResultAction,
   movePositionsAction,
+  setResultStatusAction,
   updateResultAction,
   type ActionResult,
 } from "./actions";
 
+/** A result with a finish ticket — everyone except DNFs. Only these can be moved. */
+type PlacedRow = AdminResultRow & { position: number };
+
 type DisplayItem =
-  | { kind: "result"; row: AdminResultRow; duplicate: "open" | "tie" | null; firstOfGroup: boolean }
+  | { kind: "result"; row: PlacedRow; duplicate: "open" | "tie" | null; firstOfGroup: boolean }
   | { kind: "gap"; position: number; acknowledged: boolean; note: string | null };
 
 type SchoolOption = { id: string; name: string };
@@ -75,10 +81,12 @@ export default function RaceResultsTable({
     | { kind: "school"; id: string }
     | { kind: "gap"; position: number }
     | { kind: "gapNote"; position: number }
+    | { kind: "unDnf"; id: string }
     | null
   >(null);
   const [isAdding, setIsAdding] = useState(false);
   const [newPosition, setNewPosition] = useState("1");
+  const [newIsDnf, setNewIsDnf] = useState(false);
   const [hideAccepted, setHideAccepted] = useState(false);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -114,13 +122,32 @@ export default function RaceResultsTable({
   }, [moving, choice]);
 
   const issues = useMemo(() => findRaceIssues(rows, acks), [rows, acks]);
-  const maxPosition = useMemo(() => rows.reduce((m, r) => Math.max(m, r.position), 0), [rows]);
-  const rowById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  // Position moves only ever involve runners with a ticket; DNFs are listed separately.
+  const placed = useMemo(
+    () => rows.filter((r): r is PlacedRow => r.position !== null),
+    [rows]
+  );
+  const dnfRows = useMemo(
+    () =>
+      rows
+        .filter((r) => r.position === null)
+        .sort((a, b) => a.runnerName.localeCompare(b.runnerName)),
+    [rows]
+  );
+  const maxPosition = useMemo(() => placed.reduce((m, r) => Math.max(m, r.position), 0), [placed]);
+  const rowById = useMemo(() => new Map(placed.map((r) => [r.id, r])), [placed]);
+  // League place = ticket less any non-competitive runners ahead; only worth showing
+  // when there's a non-competitive runner in the race.
+  const hasNonCompetitive = rows.some((r) => r.status === "non_competitive");
+  const leaguePlaceById = useMemo(
+    () => new Map(leaguePlaces(rows).map((r) => [r.id, r.leaguePlace])),
+    [rows]
+  );
 
   const display = useMemo<DisplayItem[]>(() => {
     const q = filter.trim().toLowerCase();
     const dupByPosition = new Map(issues.duplicates.map((d) => [d.position, d]));
-    const sorted = [...rows]
+    const sorted = [...placed]
       .filter(
         (r) =>
           !q || r.runnerName.toLowerCase().includes(q) || r.schoolName.toLowerCase().includes(q)
@@ -148,7 +175,7 @@ export default function RaceResultsTable({
     }
     const pos = (i: DisplayItem) => (i.kind === "gap" ? i.position : i.row.position);
     return items.sort((a, b) => pos(a) - pos(b));
-  }, [rows, issues, filter, hideAccepted]);
+  }, [placed, issues, filter, hideAccepted]);
 
   /** Runs a server action with an optimistic update, rolling back on failure. */
   function run(
@@ -186,9 +213,9 @@ export default function RaceResultsTable({
 
   /** "Sam → 5th · 3 others move down one" — what a move does, for captions and the undo bar. */
   function describe(steps: PositionStep[], movedId?: string): string {
-    const out = applySteps(rows, acks, steps);
+    const out = applySteps(placed, acks, steps);
     if ("error" in out) return out.error;
-    const { up, down } = summarizeMove(rows, out.rows, movedId);
+    const { up, down } = summarizeMove(placed, out.rows, movedId);
     const others = (n: number, dir: string) =>
       `${n} ${movedId ? "other" : "runner"}${n === 1 ? "" : "s"} move${n === 1 ? "s" : ""} ${dir} one`;
     const parts: string[] = [];
@@ -203,16 +230,16 @@ export default function RaceResultsTable({
     setChoice(null);
     setEditing(null);
     if (steps.length === 0) return;
-    const out = applySteps(rows, acks, steps);
+    const out = applySteps(placed, acks, steps);
     if ("error" in out) {
       setError(out.error);
       return;
     }
-    const inverse = invertSteps(rows, steps);
+    const inverse = invertSteps(placed, steps);
     setUndo(null);
     run(
       () => {
-        setRows(out.rows);
+        setRows([...out.rows, ...dnfRows]);
         setAcks(out.acks);
       },
       () => movePositionsAction(fd({ steps: JSON.stringify(steps) })),
@@ -227,12 +254,12 @@ export default function RaceResultsTable({
   }
 
   /** Swap / insert / tie when dropping onto another runner. */
-  function moveOptions(source: AdminResultRow, target: AdminResultRow): MoveOption[] {
+  function moveOptions(source: PlacedRow, target: PlacedRow): MoveOption[] {
     const p = target.position;
     if (source.position === p) {
       // Already sharing a place: say who finished first.
-      const ahead = planInsert(rows, source.id, p);
-      const behind = planInsert(rows, source.id, p + 1);
+      const ahead = planInsert(placed, source.id, p);
+      const behind = planInsert(placed, source.id, p + 1);
       return [
         {
           label: `${source.runnerName} ahead of ${target.runnerName}`,
@@ -246,7 +273,7 @@ export default function RaceResultsTable({
         },
       ];
     }
-    const insert = planInsert(rows, source.id, p);
+    const insert = planInsert(placed, source.id, p);
     return [
       {
         label: `Put ${source.runnerName} at ${ordinal(p)}`,
@@ -256,7 +283,7 @@ export default function RaceResultsTable({
       {
         label: "Swap places",
         detail: `${source.runnerName} → ${ordinal(p)}, ${target.runnerName} → ${ordinal(source.position)}`,
-        steps: planSwap(rows, source.id, target.id),
+        steps: planSwap(placed, source.id, target.id),
       },
       {
         label: `Share ${ordinal(p)} (tie)`,
@@ -280,7 +307,7 @@ export default function RaceResultsTable({
     setChoice({ sourceId, targetId: target.id });
   }
 
-  function savePosition(row: AdminResultRow, raw: string) {
+  function savePosition(row: PlacedRow, raw: string) {
     setEditing(null);
     const position = Number(raw);
     if (raw.trim() === "" || position === row.position) return;
@@ -330,16 +357,23 @@ export default function RaceResultsTable({
     );
   }
 
-  function addResultAt(position: number, match: RunnerSearchResult, keepAdding = false) {
+  /** `position` null = add as a DNF. */
+  function addResultAt(position: number | null, match: RunnerSearchResult, keepAdding = false) {
     setEditing(null);
     if (!keepAdding) setIsAdding(false);
-    else setNewPosition(String(position + 1));
+    else if (position !== null) setNewPosition(String(position + 1));
     setError(null);
+    const status: ResultStatus = position === null ? "dnf" : "finished";
     startTransition(async () => {
       let result: Awaited<ReturnType<typeof addResultAction>>;
       try {
         result = await addResultAction(
-          fd({ runnerId: match.id, schoolId: match.schoolId, position: String(position) })
+          fd({
+            runnerId: match.id,
+            schoolId: match.schoolId,
+            position: position === null ? "" : String(position),
+            status,
+          })
         );
       } catch {
         result = { error: "Couldn't save — check your connection and try again." };
@@ -359,18 +393,43 @@ export default function RaceResultsTable({
           schoolId: match.schoolId,
           schoolName: match.schoolName,
           position,
+          status,
         },
       ]);
     });
   }
 
   function removeRow(row: AdminResultRow) {
-    if (!confirm(`Delete ${row.runnerName}'s result (${ordinal(row.position)})?`)) return;
+    if (!confirm(`Delete ${row.runnerName}'s result (${describeEntry(row.position, row.status)})?`)) return;
     const snap = snapshot();
     setUndo(null);
     run(
       () => setRows((prev) => prev.filter((r) => r.id !== row.id)),
       () => deleteResultAction(fd({ resultId: row.id })),
+      snap
+    );
+  }
+
+  /** Finished / non-competitive / DNF. Marking a DNF drops their place (it may leave a
+   * gap to close up); bringing one back needs `position`. */
+  function setStatus(row: AdminResultRow, status: ResultStatus, position?: number) {
+    setEditing(null);
+    if (status === row.status) return;
+    const snap = snapshot();
+    setUndo(null);
+    run(
+      () =>
+        setRows((prev) =>
+          prev.map((r) =>
+            r.id === row.id
+              ? { ...r, status, position: status === "dnf" ? null : (r.position ?? position ?? null) }
+              : r
+          )
+        ),
+      () =>
+        setResultStatusAction(
+          fd({ resultId: row.id, status, ...(position ? { position: String(position) } : {}) })
+        ),
       snap
     );
   }
@@ -467,18 +526,33 @@ export default function RaceResultsTable({
               type="number"
               inputMode="numeric"
               min={1}
-              value={newPosition}
+              value={newIsDnf ? "" : newPosition}
+              disabled={newIsDnf}
               onChange={(e) => setNewPosition(e.target.value)}
-              className="min-h-[40px] w-20 rounded border px-2"
+              className="min-h-[40px] w-20 rounded border px-2 disabled:bg-gray-100"
             />
+            <label className="flex items-center gap-1 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={newIsDnf}
+                onChange={(e) => setNewIsDnf(e.target.checked)}
+              />
+              Did not finish
+            </label>
             <span className="text-xs text-gray-500">
-              Pick a runner — the place goes up by one so you can keep adding.
+              {newIsDnf
+                ? "Pick a runner to add them with no place."
+                : "Pick a runner — the place goes up by one so you can keep adding."}
             </span>
           </div>
           <RunnerPicker
             raceId={raceId}
             allSchools={allSchools}
             onPick={(match) => {
+              if (newIsDnf) {
+                addResultAt(null, match, true);
+                return;
+              }
               const position = Number(newPosition);
               if (!isValidPosition(position)) {
                 setError(`Place must be a whole number from 1 to ${MAX_POSITION}.`);
@@ -618,8 +692,10 @@ export default function RaceResultsTable({
               duplicate === "open" ? "bg-red-50" : duplicate === "tie" ? "bg-gray-50" : "";
             const isSource = row.id === moving || row.id === dragging;
             const group = duplicate === "open" && firstOfGroup
-              ? rows.filter((r) => r.position === row.position)
+              ? placed.filter((r) => r.position === row.position)
               : [];
+            const isNc = row.status === "non_competitive";
+            const leaguePlace = leaguePlaceById.get(row.id) ?? null;
             const choiceSource =
               choice?.targetId === row.id ? rowById.get(choice.sourceId) : undefined;
             return (
@@ -630,7 +706,7 @@ export default function RaceResultsTable({
                 target={{ kind: "row", id: row.id }}
                 targeting={targeting}
                 onTap={() => moving && dropOn(moving, { kind: "row", id: row.id })}
-                className={`${tone} ${isSource ? "opacity-50" : ""} ${
+                className={`${tone} ${isNc ? "bg-purple-50" : ""} ${isSource ? "opacity-50" : ""} ${
                   choiceSource ? "ring-2 ring-inset ring-blue-500" : ""
                 }`}
               >
@@ -649,7 +725,7 @@ export default function RaceResultsTable({
                         <div className="mt-1 flex flex-wrap gap-2">
                           {group.length <= 3 &&
                             group.map((r) => {
-                              const steps = planInsert(rows, r.id, row.position + 1);
+                              const steps = planInsert(placed, r.id, row.position + 1);
                               const detail = describe(steps, r.id);
                               return (
                                 <button
@@ -729,10 +805,22 @@ export default function RaceResultsTable({
                           duplicate === "open" ? "text-red-700" : ""
                         }`}
                         onClick={() => setEditing({ kind: "position", id: row.id })}
-                        title="Type a new place"
+                        title="Type a new place (the number on their finish ticket)"
                       >
                         {ordinal(row.position, duplicate === "tie")}
                       </button>
+                    )}
+                    {hasNonCompetitive && (
+                      <span
+                        className={`block text-xs ${isNc ? "font-semibold text-purple-800" : "text-gray-500"}`}
+                        title={
+                          isNc
+                            ? "Non-competitive: not placed or scored"
+                            : "League place, after non-competitive runners ahead are taken out"
+                        }
+                      >
+                        {isNc ? "NC" : leaguePlace !== null ? `→ ${ordinal(leaguePlace)}` : ""}
+                      </span>
                     )}
                   </div>
 
@@ -780,7 +868,14 @@ export default function RaceResultsTable({
                           Ran for {row.schoolName}
                         </button>
                       )}
+                      {" · "}
+                      <StatusSelect row={row} onChange={(status) => setStatus(row, status)} />
                     </div>
+                    {isNc && (
+                      <p className="mt-0.5 text-xs text-purple-800">
+                        Non-competitive — not placed or scored; runners behind move up a place.
+                      </p>
+                    )}
                     {alsoIn[row.runnerId] && (
                       <p className="mt-0.5 text-xs font-medium text-amber-800">
                         ⚠ Also entered in {alsoIn[row.runnerId].join(", ")}
@@ -849,10 +944,60 @@ export default function RaceResultsTable({
           ) : null}
         </DragOverlay>
       </DndContext>
-      {display.length === 0 && (
+      {display.length === 0 && dnfRows.length === 0 && (
         <p className="mt-2 text-sm text-gray-500">
           {filter ? `No results match "${filter}".` : "No results entered yet."}
         </p>
+      )}
+
+      {dnfRows.length > 0 && (
+        <section className="mt-4">
+          <h3 className="text-sm font-semibold">Did not finish ({dnfRows.length})</h3>
+          <ul className="mt-1 divide-y rounded border">
+            {dnfRows
+              .filter((r) => {
+                const q = filter.trim().toLowerCase();
+                return (
+                  !q ||
+                  r.runnerName.toLowerCase().includes(q) ||
+                  r.schoolName.toLowerCase().includes(q)
+                );
+              })
+              .map((row) => (
+                <li key={row.id} className="p-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="w-12 shrink-0 font-semibold text-gray-500">DNF</span>
+                    <div className="min-w-0 flex-1">
+                      <span className="font-medium">{row.runnerName}</span>
+                      <span className="block text-sm text-gray-600">Ran for {row.schoolName}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className={`${btn} bg-gray-100`}
+                      onClick={() => setEditing({ kind: "unDnf", id: row.id })}
+                    >
+                      They finished…
+                    </button>
+                    <button
+                      type="button"
+                      className="min-h-[40px] shrink-0 px-2 text-sm text-red-600"
+                      onClick={() => removeRow(row)}
+                      aria-label={`Delete ${row.runnerName}'s result`}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                  {editing?.kind === "unDnf" && editing.id === row.id && (
+                    <FinishedAtForm
+                      suggested={maxPosition + 1}
+                      onSave={(position) => setStatus(row, "finished", position)}
+                      onCancel={() => setEditing(null)}
+                    />
+                  )}
+                </li>
+              ))}
+          </ul>
+        </section>
       )}
       <p className="mt-1 h-4 text-xs text-gray-500">{isPending ? "Saving…" : ""}</p>
 
@@ -891,6 +1036,98 @@ export default function RaceResultsTable({
         </button>
       )}
     </div>
+  );
+}
+
+const STATUS_OPTIONS: { value: ResultStatus; label: string }[] = [
+  { value: "finished", label: "Finished" },
+  { value: "non_competitive", label: "Non-competitive" },
+  { value: "dnf", label: "Did not finish" },
+];
+
+/** Finished / non-competitive / DNF for one runner. */
+function StatusSelect({
+  row,
+  onChange,
+}: {
+  row: AdminResultRow;
+  onChange: (status: ResultStatus) => void;
+}) {
+  return (
+    <select
+      aria-label={`How ${row.runnerName}'s race ended`}
+      className={`rounded border-0 bg-transparent py-0 pl-0 pr-6 text-sm underline decoration-dotted ${
+        row.status === "non_competitive" ? "font-medium text-purple-800" : ""
+      }`}
+      value={row.status}
+      onChange={(e) => {
+        const status = e.target.value as ResultStatus;
+        if (
+          status === "dnf" &&
+          !confirm(
+            `Mark ${row.runnerName} as did not finish? Their place (${describeEntry(row.position, row.status)}) is removed — if someone else finished there, close up the gap afterwards.`
+          )
+        ) {
+          e.target.value = row.status;
+          return;
+        }
+        onChange(status);
+      }}
+    >
+      {STATUS_OPTIONS.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Bringing back a runner wrongly marked DNF: which ticket did they get? */
+function FinishedAtForm({
+  suggested,
+  onSave,
+  onCancel,
+}: {
+  suggested: number;
+  onSave: (position: number) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(String(suggested));
+  const position = Number(value);
+  const valid = isValidPosition(position);
+  return (
+    <form
+      className="mt-2 flex flex-wrap items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) onSave(position);
+      }}
+    >
+      <label className="text-sm text-gray-700">
+        Finished at place{" "}
+        <input
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={MAX_POSITION}
+          autoFocus
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          className="min-h-[40px] w-20 rounded border px-2"
+        />
+      </label>
+      <button
+        type="submit"
+        disabled={!valid}
+        className="min-h-[40px] rounded bg-blue-600 px-3 text-sm text-white disabled:opacity-50"
+      >
+        Save
+      </button>
+      <button type="button" className="min-h-[40px] px-2 text-sm text-gray-600" onClick={onCancel}>
+        Cancel
+      </button>
+    </form>
   );
 }
 

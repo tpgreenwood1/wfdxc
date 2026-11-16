@@ -13,6 +13,7 @@ import {
   type SchoolEventProgress,
   type SchoolRaceState,
 } from "./raceSchoolStatus";
+import type { ResultStatus } from "./types";
 
 type Race = typeof races.$inferSelect;
 type School = typeof schools.$inferSelect;
@@ -20,6 +21,9 @@ type School = typeof schools.$inferSelect;
 export type BoardRace = Race & {
   label: string;
   entries: number;
+  /** Entries marked non-competitive / did not finish — shown so the scorer notices. */
+  nonCompetitive: number;
+  dnf: number;
   issues: RaceIssues;
   readiness: RaceReadiness;
   stateCounts: Record<SchoolRaceState, number>;
@@ -73,6 +77,7 @@ export async function getEventBoard(eventId: string): Promise<EventBoard | null>
         raceId: results.raceId,
         schoolId: results.schoolId,
         position: results.position,
+        status: results.status,
       })
       .from(results)
       .innerJoin(races, eq(results.raceId, races.id))
@@ -113,6 +118,8 @@ export async function getEventBoard(eventId: string): Promise<EventBoard | null>
       ...race,
       label: raceLabel(race),
       entries: rows.length,
+      nonCompetitive: rows.filter((r) => r.status === "non_competitive").length,
+      dnf: rows.filter((r) => r.status === "dnf").length,
       issues,
       readiness: raceReadiness({
         openIssues: issues.openCount,
@@ -161,7 +168,13 @@ export async function getEventBoard(eventId: string): Promise<EventBoard | null>
 export type DoubleEntry = {
   runnerId: string;
   runnerName: string;
-  races: { raceId: string; label: string; position: number; schoolName: string }[];
+  races: {
+    raceId: string;
+    label: string;
+    position: number | null;
+    status: ResultStatus;
+    schoolName: string;
+  }[];
 };
 
 /**
@@ -179,11 +192,12 @@ export async function getDoubleEntriesForEvent(eventId: string): Promise<DoubleE
     raceId: string;
     yearGroup: string;
     gender: string;
-    position: number;
+    position: number | null;
+    status: ResultStatus;
   }>(sql`
     select res.runner_id as "runnerId", ru.name as "runnerName", s.name as "schoolName",
       ra.id as "raceId", ra.year_group as "yearGroup", ra.gender as gender,
-      res.position as position
+      res.position as position, res.status as status
     from results res
     join races ra on ra.id = res.race_id
     join runners ru on ru.id = res.runner_id
@@ -210,6 +224,7 @@ export async function getDoubleEntriesForEvent(eventId: string): Promise<DoubleE
       raceId: row.raceId,
       label: raceLabel(row),
       position: row.position,
+      status: row.status,
       schoolName: row.schoolName,
     });
     byRunner.set(row.runnerId, entry);

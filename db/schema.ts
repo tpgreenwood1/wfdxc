@@ -7,7 +7,9 @@ import {
   timestamp,
   date,
   unique,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const yearGroupEnum = pgEnum("year_group", [
   "reception",
@@ -106,6 +108,17 @@ export const runnerAliases = pgTable("runner_aliases", {
   alias: text("alias").notNull(),
 });
 
+// How a runner's race ended. 'non_competitive' = ran and crossed the line (so they hold
+// a finish-funnel number) but isn't scored — e.g. racing out of their age group. Runners
+// behind them move up a league place, worked out at publish (lib/leaguePlaces.ts), so
+// `position` always stays the number on their ticket. 'dnf' = started, didn't finish:
+// no position at all.
+export const resultStatusEnum = pgEnum("result_status", [
+  "finished",
+  "non_competitive",
+  "dnf",
+]);
+
 export const results = pgTable(
   "results",
   {
@@ -119,7 +132,9 @@ export const results = pgTable(
     schoolId: uuid("school_id")
       .notNull()
       .references(() => schools.id, { onDelete: "restrict" }),
-    position: integer("position").notNull(),
+    // Finish-funnel (ticket) number. Null only for a DNF.
+    position: integer("position"),
+    status: resultStatusEnum("status").notNull().default("finished"),
     submittedBy: text("submitted_by"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -130,6 +145,10 @@ export const results = pgTable(
   },
   (table) => ({
     raceRunnerUnique: unique().on(table.raceId, table.runnerId),
+    positionMatchesStatus: check(
+      "results_position_matches_status",
+      sql`(${table.status} = 'dnf') = (${table.position} is null)`
+    ),
   })
 );
 
@@ -274,7 +293,12 @@ export const publishedIndividualResults = pgTable(
       onDelete: "set null",
     }),
     schoolName: text("school_name").notNull(),
-    position: integer("position").notNull(),
+    // League place: the ticket number less any non-competitive runners ahead. Null for
+    // non-competitive runners and DNFs — they're shown ("NC" / "DNF") but not placed.
+    position: integer("position"),
+    // Ticket number, for showing the field in finish order. Null for a DNF.
+    finishPosition: integer("finish_position"),
+    status: resultStatusEnum("status").notNull().default("finished"),
     publishedAt: timestamp("published_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

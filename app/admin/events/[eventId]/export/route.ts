@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getEventExport, sharedLabel } from "@/lib/eventExport";
+import { placeLabeller } from "@/lib/leaguePlaces";
 
 export const dynamic = "force-dynamic";
 
@@ -39,11 +40,20 @@ export async function GET(
 
   const rows: (string | number)[][] = [];
   if (kind === "individual") {
-    rows.push(["Event", "Date", "Race", "Status", "Position", "Runner", "School"]);
+    rows.push(["Event", "Date", "Race", "Status", "Position", "Finish ticket", "Runner", "School"]);
     for (const race of data.races) {
-      const pos = sharedLabel(race.individual.map((r) => r.position));
+      const pos = placeLabeller(race.individual.map((r) => ({ place: r.leaguePlace, status: r.status })));
       for (const r of race.individual) {
-        rows.push([event.name, event.date, race.label, status(race.status), pos(r.position), r.runnerName, r.schoolName]);
+        rows.push([
+          event.name,
+          event.date,
+          race.label,
+          status(race.status),
+          pos(r.leaguePlace, r.status),
+          r.position ?? "",
+          r.runnerName,
+          r.schoolName,
+        ]);
       }
     }
   } else {

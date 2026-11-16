@@ -9,6 +9,7 @@ import { raceLabel } from "@/lib/raceLabels";
 import { shortName } from "@/lib/eventSummary";
 import HelpButton from "@/app/components/HelpButton";
 import EventSummaryView from "./EventSummaryView";
+import { placeLabeller, statusFootnote } from "@/lib/leaguePlaces";
 
 export const dynamic = "force-dynamic";
 
@@ -70,7 +71,11 @@ async function RaceResults({
     for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
     return (v: number) => ((counts.get(v) ?? 0) > 1 ? `=${v}` : String(v));
   };
-  const showPosition = shared(individual.map((r) => r.position));
+  const showPlace = placeLabeller(individual.map((r) => ({ place: r.position, status: r.status })));
+  // Show the ticket number too when someone was non-competitive, so a parent can see
+  // why their child's place is one better than the ticket they were handed.
+  const showTicket = individual.some((r) => r.status === "non_competitive");
+  const footnote = statusFootnote(individual.map((r) => r.status));
   const showRank = shared(teams.map((t) => t.rank));
 
   return (
@@ -99,20 +104,30 @@ async function RaceResults({
           <thead>
             <tr className="text-left">
               <th className="py-1">Pos</th>
+              {showTicket && (
+                <th className="py-1 text-gray-500" title="The number on their finish ticket">
+                  Ticket
+                </th>
+              )}
               <th className="py-1">Runner</th>
               <th className="py-1">School</th>
             </tr>
           </thead>
           <tbody>
             {individual.map((r) => (
-              <tr key={r.id} className="border-t">
-                <td className="py-1">{showPosition(r.position)}</td>
+              <tr
+                key={r.id}
+                className={`border-t ${r.status === "finished" ? "" : "text-gray-500"}`}
+              >
+                <td className="py-1">{showPlace(r.position, r.status)}</td>
+                {showTicket && <td className="py-1 text-gray-500">{r.finishPosition ?? ""}</td>}
                 <td className="py-1">{shortName(r.runnerName)}</td>
                 <td className="py-1">{r.schoolName}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        {footnote && <p className="mt-2 text-xs text-gray-600">{footnote}</p>}
       </section>
 
       <section>

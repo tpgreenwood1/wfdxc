@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import {
   publishedIndividualResults,
@@ -10,7 +10,7 @@ import {
 import { publishRace } from "./publish";
 import type { PositionAck } from "./raceIssues";
 import { applySteps, type PositionStep } from "./positionOps";
-import type { RaceStatus } from "./types";
+import type { RaceStatus, ResultStatus } from "./types";
 
 // Pure label/sort helpers live in raceLabels.ts so client components can use them
 // without pulling in the database client.
@@ -52,6 +52,8 @@ export async function setRaceStatus(
   }
 }
 
+/** Position edits here are for finishers only — a DNF has no place, so changing one
+ * goes through `setResultStatus` (the database's check constraint enforces this too). */
 export async function updateResultInline(
   resultId: string,
   updates: { position?: number; runnerId?: string; schoolId?: string }
@@ -61,6 +63,35 @@ export async function updateResultInline(
     .update(results)
     .set({ ...updates, updatedAt: new Date() })
     .where(eq(results.id, resultId));
+}
+
+/**
+ * Admin: changes how a runner's race ended. Finished ↔ non-competitive keeps their
+ * ticket number; marking a DNF clears it; bringing a DNF back needs a place. Scoped
+ * to the race so a stale id from another race's page can't touch it.
+ */
+export async function setResultStatus(
+  raceId: string,
+  resultId: string,
+  status: ResultStatus,
+  position: number | null
+): Promise<{ error?: string }> {
+  const db = getDb();
+  const [row] = await db
+    .select({ position: results.position })
+    .from(results)
+    .where(and(eq(results.id, resultId), eq(results.raceId, raceId)));
+  if (!row) return { error: "That result no longer exists — refresh the page." };
+
+  const nextPosition = status === "dnf" ? null : (row.position ?? position);
+  if (status !== "dnf" && nextPosition === null) {
+    return { error: "Give them a finishing place first." };
+  }
+  await db
+    .update(results)
+    .set({ status, position: nextPosition, updatedAt: new Date() })
+    .where(and(eq(results.id, resultId), eq(results.raceId, raceId)));
+  return {};
 }
 
 /**
@@ -74,11 +105,14 @@ export async function applyPositionSteps(
 ): Promise<{ error?: string }> {
   const db = getDb();
   return db.transaction(async (tx) => {
-    const rows = await tx
-      .select({ id: results.id, position: results.position })
-      .from(results)
-      .where(eq(results.raceId, raceId))
-      .for("update");
+    // DNFs have no place, so moves never touch them.
+    const rows = (
+      await tx
+        .select({ id: results.id, position: results.position })
+        .from(results)
+        .where(and(eq(results.raceId, raceId), isNotNull(results.position)))
+        .for("update")
+    ).filter((r): r is { id: string; position: number } => r.position !== null);
     const acks = await tx
       .select({
         position: racePositionAcks.position,
@@ -135,10 +169,10 @@ export async function applyPositionSteps(
 export async function findRunnerResultInRace(
   raceId: string,
   runnerId: string
-): Promise<{ id: string; position: number } | null> {
+): Promise<{ id: string; position: number | null; status: ResultStatus } | null> {
   const db = getDb();
   const [row] = await db
-    .select({ id: results.id, position: results.position })
+    .select({ id: results.id, position: results.position, status: results.status })
     .from(results)
     .where(and(eq(results.raceId, raceId), eq(results.runnerId, runnerId)));
   return row ?? null;

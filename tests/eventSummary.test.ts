@@ -152,3 +152,15 @@ describe("event totals", () => {
     expect(summary.runnerCount).toBe(1);
   });
 });
+
+describe("non-competitive runners and DNFs in the summary", () => {
+  it("leaves them off the podium but counts them as runners", () => {
+    const rows = [
+      runner("a", 1, "Ashlands", "Amy One"),
+      { ...runner("a", 1, "Ashlands", "Nell Cee"), position: null },
+      runner("a", 2, "Beeches", "Ben Two"),
+    ];
+    expect(podium(rows)).toEqual(["1:Amy O.", "2:Ben T."]);
+    expect(summariseEvent([race("a")], rows, []).runnerCount).toBe(3);
+  });
+});

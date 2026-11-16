@@ -155,6 +155,8 @@ Access: readable URL plus a short per-school access code, entered once per devic
 
 **Ties and missing places (decided):** two runners recorded on the same place both keep that place and its points — the admin taps "Accept tie" so it stops being flagged. A missing place can be filled with a runner or marked "no one to add" (non-league runner, lost ticket). Equal team scores share a rank and the next rank is skipped (1, 1, 3).
 
+**DNF and non-competitive runners (decided):** each result has a `status` — `finished`, `non_competitive` or `dnf`. A DNF has no position and is listed last as "DNF". A non-competitive runner (e.g. racing out of their age group, or arrived late) keeps the finish-ticket number they were handed, so `results.position` always matches the paper; at publish their **league place** is null ("NC") and every finisher behind them moves up one: `league place = ticket − (non-competitive runners with a lower ticket)`. That keeps accepted ties shared and accepted gaps ("no one to add") skipped — closing up a gap stays the admin's call. Teachers can mark either on the entry form; the admin can change it on the race page. NC and DNF runners never score for their team, don't appear on the event-summary podium, and don't count towards season standings or races completed. Public results list everyone in finish order, with a Ticket column when the race had an NC runner so parents can see why a place is better than the ticket.
+
 **Chasing schools:** teachers can mark a race "No runners" and tap "We're done" for an event; the admin's chase list combines that with what's been entered to show which schools still owe results, with a one-tap Share reminder containing their link and code.
 
 ## Scoring logic

@@ -7,17 +7,24 @@ import {
   findRunnerResultInRace,
   setPositionAck,
   setRaceStatus,
+  setResultStatus,
   updateResultInline,
 } from "@/lib/races";
-import { deleteResult, moveSchoolEntries, upsertResult } from "@/lib/results";
+import {
+  deleteResult,
+  moveSchoolEntries,
+  upsertResult,
+  validateResultEntry,
+} from "@/lib/results";
+import { describeEntry } from "@/lib/leaguePlaces";
 import { publishRace, republishIfClosed } from "@/lib/publish";
 import { afterResultChange, revalidateRace } from "./revalidate";
 import { quickAddRunner } from "@/lib/runners";
 import { regenerateToken } from "@/lib/tokens";
 import { setConfirmedState, type ConfirmedState } from "@/lib/raceSchoolStatus";
-import { isValidPosition, MAX_POSITION, ordinal } from "@/lib/raceIssues";
+import { isValidPosition, MAX_POSITION } from "@/lib/raceIssues";
 import { parseSteps } from "@/lib/positionOps";
-import type { RaceStatus } from "@/lib/types";
+import type { RaceStatus, ResultStatus } from "@/lib/types";
 
 /** Client-called race actions return an error message instead of throwing: Next
  * hides thrown messages in production, and the table needs to roll back its
@@ -63,7 +70,7 @@ export async function updateResultAction(formData: FormData): Promise<ActionResu
     const existing = await findRunnerResultInRace(raceId, runnerId);
     if (existing && existing.id !== resultId) {
       return {
-        error: `That runner already has ${ordinal(existing.position)} place in this race — delete or change that result first.`,
+        error: `That runner is already in this race (${describeEntry(existing.position, existing.status)}) — delete or change that result first.`,
       };
     }
     updates.runnerId = runnerId;
@@ -72,6 +79,28 @@ export async function updateResultAction(formData: FormData): Promise<ActionResu
 
   try {
     await updateResultInline(resultId, updates);
+    await afterResultChange(raceId);
+    return {};
+  } catch (err) {
+    console.error(err);
+    return { error: "Couldn't save that change — please try again." };
+  }
+}
+
+/** Marks a result finished / non-competitive / DNF. `position` is only needed when
+ * bringing a DNF back (they had no place). */
+export async function setResultStatusAction(formData: FormData): Promise<ActionResult> {
+  const raceId = String(formData.get("raceId"));
+  const resultId = String(formData.get("resultId"));
+  const status = String(formData.get("status")) as ResultStatus;
+  if (!["finished", "non_competitive", "dnf"].includes(status)) return { error: "Unknown result type." };
+  const positionRaw = formData.get("position");
+  const position = positionRaw === null || positionRaw === "" ? null : parsePosition(positionRaw);
+  if (positionRaw !== null && positionRaw !== "" && position === null) return { error: BAD_PLACE };
+
+  try {
+    const result = await setResultStatus(raceId, resultId, status, position);
+    if (result.error) return result;
     await afterResultChange(raceId);
     return {};
   } catch (err) {
@@ -108,18 +137,29 @@ export async function addResultAction(
   const raceId = String(formData.get("raceId"));
   const runnerId = String(formData.get("runnerId"));
   const schoolId = String(formData.get("schoolId"));
-  const position = parsePosition(formData.get("position"));
-  if (position === null) return { error: BAD_PLACE };
+  const status = String(formData.get("status") ?? "finished") as ResultStatus;
+  const entry = validateResultEntry(
+    status === "dnf" ? null : parsePosition(formData.get("position")),
+    status
+  );
+  if ("error" in entry) return { error: entry.error };
 
   const existing = await findRunnerResultInRace(raceId, runnerId);
   if (existing) {
     return {
-      error: `That runner is already in this race at ${ordinal(existing.position)} — change their place on that row instead.`,
+      error: `That runner is already in this race (${describeEntry(existing.position, existing.status)}) — change that row instead.`,
     };
   }
 
   try {
-    const row = await upsertResult({ raceId, runnerId, schoolId, position, submittedBy: "admin" });
+    const row = await upsertResult({
+      raceId,
+      runnerId,
+      schoolId,
+      position: entry.position,
+      status: entry.status,
+      submittedBy: "admin",
+    });
     await afterResultChange(raceId);
     return { id: row.id };
   } catch (err) {

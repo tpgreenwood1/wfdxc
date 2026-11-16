@@ -61,7 +61,9 @@ export const HELP_GUIDES = {
     steps: [
       "Nobody from your school ran? Tap No runners at the top — that's all.",
       "Under \"Add a runner\", type a runner's name and tap them in the list.",
-      "Type their finishing place in the box next to their name.",
+      "Type their finishing place (the number on their finish ticket) in the box next to their name.",
+      "Started but didn't finish? Tap \"Didn't finish\" under their name instead of typing a place.",
+      "Ran but shouldn't be scored (e.g. racing out of their age group, or arrived late)? Type their ticket number and tap \"Not competing\". They show as NC, and everyone behind them moves up a place.",
       "Repeat for each runner. Everything saves as you go — there's no Save button.",
       "When everyone's in, tap Race done at the top.",
     ],
@@ -108,6 +110,8 @@ export const HELP_GUIDES = {
     tips: [
       "\"Unknown runner\" means someone from outside the league finished in that place.",
       "\"=2nd\" means two runners or teams share the place.",
+      "\"NC\" means the runner ran non-competitively: they're shown where they finished but aren't placed, so runners behind them move up one. That's why a child's place can be better than the number on their ticket — the Ticket column shows both.",
+      "\"DNF\" means the runner started but didn't finish.",
       "How team places are worked out is explained under \"How scoring works\" in Help.",
     ],
   },
@@ -135,6 +139,7 @@ export const HELP_GUIDES = {
     tips: [
       "If two runners are given the same place, they both keep it.",
       "Cancelled races don't count towards anyone's total.",
+      "Non-competitive (NC) runners and runners who didn't finish (DNF) aren't scored, don't count for their team, and those races don't count towards the standings.",
     ],
   },
 } satisfies Record<string, HelpGuide>;

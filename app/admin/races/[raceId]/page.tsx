@@ -84,6 +84,8 @@ export default async function RacePage({ params }: { params: { raceId: string } 
   const next = siblings[index + 1];
 
   const issues = findRaceIssues(resultRows, acks);
+  const ncCount = resultRows.filter((r) => r.status === "non_competitive").length;
+  const dnfCount = resultRows.filter((r) => r.status === "dnf").length;
   const teams = computeTeamResults(resultRows);
   const sharedTeamRanks = new Set(
     teams.filter((t, _i, all) => all.filter((o) => o.rank === t.rank).length > 1).map((t) => t.rank)
@@ -171,7 +173,11 @@ export default async function RacePage({ params }: { params: { raceId: string } 
           <p className="text-sm text-green-800">✓ No duplicate or missing places.</p>
         ) : null}
         <p className="text-sm text-gray-700">
-          {resultRows.length} runner{resultRows.length === 1 ? "" : "s"} ·{" "}
+          {resultRows.length} runner{resultRows.length === 1 ? "" : "s"}
+          {ncCount > 0 && (
+            <span className="text-purple-800"> ({ncCount} non-competitive)</span>
+          )}
+          {dnfCount > 0 && <span> · {dnfCount} DNF</span>} ·{" "}
           {schoolStates.filter((s) => s.state === "done" || s.state === "no_runners").length} of{" "}
           {allSchools.length} schools confirmed
           {readiness.notStarted > 0 && (

@@ -71,6 +71,13 @@
       "when": 1790871359101,
       "tag": "0009_race_pruned_at",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794043383026,
+      "tag": "0010_result_status",
+      "breakpoints": true
     }
   ]
 }

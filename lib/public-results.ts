@@ -1,7 +1,8 @@
-import { and, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { events, publishedIndividualResults, publishedTeamResults, races } from "@/db/schema";
 import { summariseEvent, type EventSummary } from "./eventSummary";
+import type { ResultStatus } from "./types";
 
 /** Reads only the permanent published snapshot — never live results/runners/schools —
  * so it's unaffected by later transfers, merges, or pruning. */
@@ -12,7 +13,12 @@ export async function getPublishedRaceResults(raceId: string) {
       .select()
       .from(publishedIndividualResults)
       .where(eq(publishedIndividualResults.raceId, raceId))
-      .orderBy(publishedIndividualResults.position),
+      // Finish order, so non-competitive runners appear where they crossed the line;
+      // DNFs (no ticket) last.
+      .orderBy(
+        sql`${publishedIndividualResults.finishPosition} asc nulls last`,
+        asc(publishedIndividualResults.runnerName)
+      ),
     db
       .select()
       .from(publishedTeamResults)
@@ -31,7 +37,8 @@ export type SchoolRaceResult = {
   gender: string;
   teamRank: number | null;
   teamCount: number;
-  runners: { runnerName: string; position: number }[];
+  /** position = league place (null for NC / DNF). */
+  runners: { runnerName: string; position: number | null; status: ResultStatus }[];
 };
 
 /**
@@ -56,6 +63,7 @@ export async function getSchoolSeasonResults(
         gender: publishedIndividualResults.gender,
         runnerName: publishedIndividualResults.runnerName,
         position: publishedIndividualResults.position,
+        status: publishedIndividualResults.status,
       })
       .from(publishedIndividualResults)
       .innerJoin(events, eq(publishedIndividualResults.eventId, events.id))
@@ -67,7 +75,10 @@ export async function getSchoolSeasonResults(
           ne(races.status, "cancelled")
         )
       )
-      .orderBy(publishedIndividualResults.position),
+      .orderBy(
+        sql`${publishedIndividualResults.finishPosition} asc nulls last`,
+        asc(publishedIndividualResults.runnerName)
+      ),
     db
       .select({ raceId: publishedTeamResults.raceId, rank: publishedTeamResults.rank })
       .from(publishedTeamResults)
@@ -106,7 +117,7 @@ export async function getSchoolSeasonResults(
       };
       byRace.set(row.raceId, race);
     }
-    race.runners.push({ runnerName: row.runnerName, position: row.position });
+    race.runners.push({ runnerName: row.runnerName, position: row.position, status: row.status });
   }
   return [...byRace.values()];
 }

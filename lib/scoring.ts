@@ -1,35 +1,39 @@
-import type { ResultRow, TeamResult } from "./types";
+import { compareFinishOrder, leaguePlaces } from "./leaguePlaces";
+import type { IndividualResult, ResultRow, TeamResult } from "./types";
 
 const MAX_SCORERS = 4;
 
-/** Sort a race's results by finishing position. That's the full individual result. */
-export function computeIndividualResults(rows: ResultRow[]): ResultRow[] {
-  return [...rows].sort((a, b) => a.position - b.position);
+/** The full individual result: everyone in finish order (DNFs last), each with their
+ * league place — non-competitive runners ahead push the runners behind them up. */
+export function computeIndividualResults(rows: ResultRow[]): IndividualResult[] {
+  return leaguePlaces([...rows].sort(compareFinishOrder));
 }
 
 /**
  * Team scoring, per race per school. Ranked by scoringCount DESC (a team of 4 always
  * beats a team of 3, regardless of scoreSum), then scoreSum ASC as a tiebreaker only
- * within equal scoringCount. Minimum 1 finisher to field a scoring team.
+ * within equal scoringCount. Minimum 1 finisher to field a scoring team. Scores use
+ * league places; non-competitive runners and DNFs don't score.
  */
 export function computeTeamResults(rows: ResultRow[]): TeamResult[] {
-  const bySchool = new Map<string, ResultRow[]>();
-  for (const row of rows) {
+  const bySchool = new Map<string, { schoolName: string; place: number }[]>();
+  for (const row of leaguePlaces(rows)) {
+    if (row.leaguePlace === null) continue;
     const list = bySchool.get(row.schoolId) ?? [];
-    list.push(row);
+    list.push({ schoolName: row.schoolName, place: row.leaguePlace });
     bySchool.set(row.schoolId, list);
   }
 
   const unranked: Omit<TeamResult, "rank">[] = [];
   for (const [schoolId, schoolRows] of bySchool) {
     if (schoolRows.length === 0) continue;
-    const sorted = [...schoolRows].sort((a, b) => a.position - b.position);
+    const sorted = [...schoolRows].sort((a, b) => a.place - b.place);
     const scorers = sorted.slice(0, MAX_SCORERS);
     unranked.push({
       schoolId,
       schoolName: sorted[0].schoolName,
       scoringCount: scorers.length,
-      scoreSum: scorers.reduce((sum, r) => sum + r.position, 0),
+      scoreSum: scorers.reduce((sum, r) => sum + r.place, 0),
     });
   }
 

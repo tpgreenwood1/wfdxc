@@ -12,6 +12,7 @@ import {
   WRONG_RACE_BANNER_THRESHOLD,
   type RunnerRaceHint,
 } from "@/lib/raceFit";
+import type { ResultStatus } from "@/lib/types";
 
 type Row = {
   key: string;
@@ -22,9 +23,14 @@ type Row = {
   newRunnerName?: string;
   /** Set when picked via "Search other schools" — shown so it's clear who they are. */
   otherSchool?: string;
+  /** The finish-ticket number as typed. Ignored (but kept, in case they untick it)
+   * while the row is a DNF. */
   position: string;
-  /** What the server last stored for this row; null = not saved yet. */
+  /** Finished / non-competitive (keeps their number, not placed) / DNF (no number). */
+  status: ResultStatus;
+  /** What the server last stored for this row; savedStatus null = not saved yet. */
   savedPosition: number | null;
+  savedStatus: ResultStatus | null;
   saving: boolean;
   error?: string;
   /** The save never reached the server (no signal) — retried automatically. Errors
@@ -51,13 +57,35 @@ function parsePosition(value: string): number | "blank" | "invalid" {
   return n >= 1 && n <= MAX_POSITION ? n : "invalid";
 }
 
+/** What a row would save as, or why it can't be saved yet. */
+function entryOf(
+  r: Pick<Row, "position" | "status">
+): { position: number | null; status: ResultStatus } | "blank" | "invalid" {
+  if (r.status === "dnf") return { position: null, status: "dnf" };
+  const position = parsePosition(r.position);
+  return typeof position === "number" ? { position, status: r.status } : position;
+}
+
+/** The row on screen is exactly what the server has. */
+function matchesSaved(r: Row): boolean {
+  const entry = entryOf(r);
+  return (
+    r.savedStatus !== null &&
+    typeof entry !== "string" &&
+    entry.position === r.savedPosition &&
+    entry.status === r.savedStatus
+  );
+}
+
 function existingToRows(existing: SubmittedResult[]): Row[] {
   return existing.map((r) => ({
     key: r.id,
     runnerId: r.runnerId,
     runnerName: r.runnerName,
-    position: String(r.position),
+    position: r.position === null ? "" : String(r.position),
+    status: r.status,
     savedPosition: r.position,
+    savedStatus: r.status,
     saving: false,
   }));
 }
@@ -81,7 +109,7 @@ function wrongRaceWarning(hint: RunnerRaceHint | undefined): string | null {
 
 /** Not yet safely on the server: never saved, edited since, or failed. */
 function isUnsaved(r: Row): boolean {
-  return r.savedPosition === null || !!r.error || parsePosition(r.position) !== r.savedPosition;
+  return r.savedStatus === null || !!r.error || !matchesSaved(r);
 }
 
 // ---- Keeping unsaved entries on the phone -------------------------------------
@@ -89,7 +117,10 @@ function isUnsaved(r: Row): boolean {
 // localStorage so a locked phone, a closed tab or a reload doesn't lose it; it's put
 // back (and saved) next time this race's form opens on this phone.
 
-type StoredRow = Pick<Row, "runnerId" | "runnerName" | "newRunnerName" | "otherSchool" | "position">;
+type StoredRow = Pick<Row, "runnerId" | "runnerName" | "newRunnerName" | "otherSchool" | "position"> & {
+  /** Missing on rows stored before DNF / non-competitive existed = finished. */
+  status?: ResultStatus;
+};
 const STORE_VERSION = 1;
 const STORE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -121,6 +152,7 @@ function toStored(r: Row): StoredRow {
     newRunnerName: r.newRunnerName,
     otherSchool: r.otherSchool,
     position: r.position,
+    status: r.status,
   };
 }
 
@@ -226,9 +258,9 @@ export default function SubmitForm({
   async function saveNow(key: string) {
     const row = rowsRef.current.find((r) => r.key === key);
     if (!row) return; // removed before its turn came
-    const position = parsePosition(row.position);
-    if (typeof position !== "number") return;
-    if (position === row.savedPosition && !row.error) return;
+    const entry = entryOf(row);
+    if (typeof entry === "string") return;
+    if (matchesSaved(row) && !row.error) return;
 
     patch(key, { saving: true, error: undefined, retryable: undefined });
     let res: Awaited<ReturnType<typeof onSaveRow>>;
@@ -237,7 +269,8 @@ export default function SubmitForm({
       res = await onSaveRow({
         runnerId: row.runnerId,
         newRunnerName: row.runnerId ? undefined : row.newRunnerName,
-        position,
+        position: entry.position,
+        status: entry.status,
       });
     } catch {
       reachedServer = false;
@@ -259,7 +292,8 @@ export default function SubmitForm({
       runnerName: current.runnerId ? current.runnerName : result.runnerName,
       newRunnerName: undefined,
       savedPosition: result.position,
-      offerClaim: !!current.otherSchool && !!onClaimRunner && current.savedPosition === null,
+      savedStatus: result.status,
+      offerClaim: !!current.otherSchool && !!onClaimRunner && current.savedStatus === null,
     });
   }
 
@@ -272,7 +306,10 @@ export default function SubmitForm({
   function addRow(fields: Pick<Row, "runnerId" | "runnerName" | "newRunnerName" | "otherSchool">) {
     setMessage(null);
     const key = newKey();
-    mutate((prev) => [...prev, { key, ...fields, position: "", savedPosition: null, saving: false }]);
+    mutate((prev) => [
+      ...prev,
+      { key, ...fields, position: "", status: "finished", savedPosition: null, savedStatus: null, saving: false },
+    ]);
     setFocusKey(key);
   }
 
@@ -283,6 +320,21 @@ export default function SubmitForm({
       key,
       setTimeout(() => queueSave(key), AUTOSAVE_DELAY_MS)
     );
+  }
+
+  /** DNF / non-competitive toggles: tapping the active one goes back to "finished". */
+  function toggleStatus(key: string, status: Exclude<ResultStatus, "finished">) {
+    const row = rowsRef.current.find((r) => r.key === key);
+    if (!row) return;
+    const next: ResultStatus = row.status === status ? "finished" : status;
+    // Coming back from DNF with no number typed: put back the one last saved, if any.
+    const position =
+      row.status === "dnf" && row.position.trim() === "" && row.savedPosition !== null
+        ? String(row.savedPosition)
+        : row.position;
+    patch(key, { status: next, position, error: undefined, retryable: undefined });
+    if (next !== "dnf" && parsePosition(position) === "blank") setFocusKey(key);
+    queueSave(key);
   }
 
   function commitPosition(key: string) {
@@ -317,8 +369,10 @@ export default function SubmitForm({
                 ...prev,
                 {
                   ...row,
-                  position: String(saved.position),
+                  position: saved.position === null ? "" : String(saved.position),
+                  status: saved.status,
                   savedPosition: saved.position,
+                  savedStatus: saved.status,
                   saving: false,
                   error: undefined,
                 },
@@ -352,6 +406,7 @@ export default function SubmitForm({
         runnerId,
         newRunnerName: runnerId ? undefined : undo.newRunnerName,
         savedPosition: null,
+        savedStatus: null,
         saving: false,
         error: undefined,
         retryable: undefined,
@@ -404,15 +459,24 @@ export default function SubmitForm({
         const existing = s.runnerId
           ? next.find((r) => r.runnerId === s.runnerId)
           : next.find((r) => !r.runnerId && r.newRunnerName === s.newRunnerName);
+        const status = s.status ?? "finished";
         if (existing) {
-          if (s.position.trim() !== "" && s.position !== existing.position) {
-            next = next.map((r) => (r.key === existing.key ? { ...r, position: s.position } : r));
+          const positionChanged = s.position.trim() !== "" && s.position !== existing.position;
+          if (positionChanged || status !== existing.status) {
+            next = next.map((r) =>
+              r.key === existing.key
+                ? { ...r, position: positionChanged ? s.position : r.position, status }
+                : r
+            );
             toSave.push(existing.key);
           }
           continue;
         }
         const key = newKey();
-        next = [...next, { key, ...s, savedPosition: null, saving: false }];
+        next = [
+          ...next,
+          { key, ...s, status, savedPosition: null, savedStatus: null, saving: false },
+        ];
         toSave.push(key);
       }
       return next;
@@ -467,11 +531,7 @@ export default function SubmitForm({
   }, [focusKey]);
 
   const pending = rows.some(
-    (r) =>
-      r.saving ||
-      r.error ||
-      (typeof parsePosition(r.position) === "number" &&
-        parsePosition(r.position) !== r.savedPosition)
+    (r) => r.saving || r.error || (typeof entryOf(r) !== "string" && !matchesSaved(r))
   );
 
   // Unsaved rows are also kept on the phone, but warn anyway where the browser allows.
@@ -492,20 +552,23 @@ export default function SubmitForm({
 
   const positionCounts = new Map<number, number>();
   for (const r of rows) {
-    const p = parsePosition(r.position);
-    if (typeof p === "number") positionCounts.set(p, (positionCounts.get(p) ?? 0) + 1);
+    const entry = entryOf(r);
+    if (typeof entry !== "string" && entry.position !== null) {
+      positionCounts.set(entry.position, (positionCounts.get(entry.position) ?? 0) + 1);
+    }
   }
   const duplicatePositions = [...positionCounts].filter(([, n]) => n > 1).map(([p]) => p);
-  const missingPositions = rows.filter((r) => parsePosition(r.position) === "blank").length;
+  const missingPositions = rows.filter((r) => entryOf(r) === "blank").length;
   const highPositions = [...positionCounts.keys()].filter((p) => p > HIGH_POSITION_WARNING);
   const rejected = rows.filter((r) => r.error && !r.retryable);
   const waiting = rows.filter((r) => r.error && r.retryable);
-  const unsavedCount = rows.filter(
-    (r) => typeof parsePosition(r.position) === "number" && isUnsaved(r)
-  ).length;
+  const unsavedCount = rows.filter((r) => typeof entryOf(r) !== "string" && isUnsaved(r)).length;
   const saving = rows.some((r) => r.saving);
+  // Non-competitive runners are in this race on purpose, so they don't count.
   const outOfPlace = summariseMismatches(
-    rows.map((r) => (r.runnerId ? raceHints[r.runnerId] : undefined))
+    rows.map((r) =>
+      r.runnerId && r.status !== "non_competitive" ? raceHints[r.runnerId] : undefined
+    )
   );
   const outOfPlaceCount = outOfPlace.reduce((n, m) => n + m.count, 0);
 
@@ -540,7 +603,7 @@ export default function SubmitForm({
     );
   } else if (saving || pending) {
     status = <span className="text-gray-600">Saving…</span>;
-  } else if (rows.some((r) => r.savedPosition !== null)) {
+  } else if (rows.some((r) => r.savedStatus !== null)) {
     status = <span className="text-green-700">All changes saved ✓</span>;
   }
 
@@ -556,7 +619,11 @@ export default function SubmitForm({
             {stranded.map((s, i) => (
               <li key={i}>
                 {s.runnerName || s.newRunnerName}
-                {s.position.trim() ? ` — ${s.position}` : " — no position"}
+                {s.status === "dnf"
+                  ? " — did not finish"
+                  : s.position.trim()
+                    ? ` — ${s.position}${s.status === "non_competitive" ? " (not competing)" : ""}`
+                    : " — no position"}
               </li>
             ))}
           </ul>
@@ -632,9 +699,12 @@ export default function SubmitForm({
             row.runnerId &&
             (rosterIds.has(row.runnerId) || claimedIds.has(row.runnerId));
           const isRenaming = renamingKey === row.key;
-          const parsed = parsePosition(row.position);
+          const isDnf = row.status === "dnf";
+          const isNc = row.status === "non_competitive";
+          const parsed = isDnf ? "blank" : parsePosition(row.position);
           const isDuplicate = typeof parsed === "number" && duplicatePositions.includes(parsed);
-          const raceWarning = row.runnerId ? wrongRaceWarning(raceHints[row.runnerId]) : null;
+          const raceWarning =
+            row.runnerId && !isNc ? wrongRaceWarning(raceHints[row.runnerId]) : null;
           const inputTone = !isEditable
             ? ""
             : parsed === "invalid" || (row.error && !row.retryable)
@@ -681,10 +751,18 @@ export default function SubmitForm({
                 <span className="w-5 shrink-0 text-center text-sm" aria-hidden>
                   {row.saving ? (
                     <span className="text-gray-400">…</span>
-                  ) : row.savedPosition !== null && parsed === row.savedPosition && !row.error ? (
+                  ) : matchesSaved(row) && !row.error ? (
                     <span className="text-green-600">✓</span>
                   ) : null}
                 </span>
+                {isDnf ? (
+                  <span
+                    className="flex h-11 w-20 items-center justify-center rounded border border-gray-300 bg-gray-100 text-sm font-semibold text-gray-700"
+                    aria-label={`${row.runnerName || row.newRunnerName} did not finish`}
+                  >
+                    DNF
+                  </span>
+                ) : (
                 <input
                   ref={(el) => {
                     if (el) positionInputs.current.set(row.key, el);
@@ -709,6 +787,7 @@ export default function SubmitForm({
                     searchInputRef.current?.focus();
                   }}
                 />
+                )}
                 {isEditable && (
                   <button
                     type="button"
@@ -720,8 +799,52 @@ export default function SubmitForm({
                   </button>
                 )}
               </div>
+              {isEditable ? (
+                <div className="mt-1 flex flex-wrap gap-2">
+                  <StatusToggle
+                    active={isDnf}
+                    label="Didn't finish"
+                    title="Started but didn't cross the line — no position"
+                    onClick={() => toggleStatus(row.key, "dnf")}
+                  />
+                  <StatusToggle
+                    active={isNc}
+                    label="Not competing"
+                    title="Ran but isn't scored (e.g. racing out of their age group) — still type their finish number"
+                    onClick={() => toggleStatus(row.key, "non_competitive")}
+                  />
+                </div>
+              ) : (
+                (isDnf || isNc) && (
+                  <p className="mt-1 text-xs text-gray-600">
+                    {isDnf ? "Did not finish" : "Not competing"}
+                  </p>
+                )
+              )}
+              {isEditable && isNc && (
+                <p className="mt-1 text-xs text-purple-800">
+                  Not competing: type the number on their finish ticket. They&apos;ll show as
+                  &ldquo;NC&rdquo; and runners behind them move up a place.
+                </p>
+              )}
               {isEditable && raceWarning && (
-                <p className="mt-1 text-xs text-amber-800">⚠ {raceWarning}</p>
+                <p className="mt-1 text-xs text-amber-800">
+                  ⚠ {raceWarning}
+                  {!isDnf && (
+                    <>
+                      {" "}
+                      If they were running non-competitively,{" "}
+                      <button
+                        type="button"
+                        className="font-medium underline"
+                        onClick={() => toggleStatus(row.key, "non_competitive")}
+                      >
+                        mark as not competing
+                      </button>
+                      .
+                    </>
+                  )}
+                </p>
               )}
               {isEditable && parsed === "invalid" && (
                 <p className="mt-1 text-xs text-red-700">
@@ -789,6 +912,35 @@ export default function SubmitForm({
         />
       )}
     </div>
+  );
+}
+
+/** Small on/off button under a runner's name (Didn't finish / Not competing). */
+function StatusToggle({
+  active,
+  label,
+  title,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  title: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      title={title}
+      onClick={onClick}
+      className={`min-h-[32px] rounded-full px-3 text-xs ${
+        active
+          ? "bg-purple-700 font-medium text-white"
+          : "bg-gray-100 text-gray-700 ring-1 ring-gray-200"
+      }`}
+    >
+      {active ? `✓ ${label}` : label}
+    </button>
   );
 }
 

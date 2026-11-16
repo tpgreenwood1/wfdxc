@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { DoubleEntry } from "@/lib/eventBoard";
-import { ordinal } from "@/lib/raceIssues";
+import { describeEntry } from "@/lib/leaguePlaces";
 
 /** Runners entered in two races of one event — usually results typed into the wrong
  * race. Each race links to its page, where the scorer can delete the wrong result or
@@ -28,7 +28,7 @@ export default function DoubleEntriesList({ entries }: { entries: DoubleEntry[] 
                   <Link className="text-blue-700 underline" href={`/admin/races/${r.raceId}`}>
                     {r.label}
                   </Link>{" "}
-                  ({ordinal(r.position)}, {r.schoolName})
+                  ({describeEntry(r.position, r.status)}, {r.schoolName})
                 </span>
               ))}
             </span>
