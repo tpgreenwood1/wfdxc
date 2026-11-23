@@ -18,6 +18,8 @@ const TABS = [
     match: (p: string) => p.startsWith("/admin/runners") || p.startsWith("/admin/roster"),
   },
   { href: "/admin/setup", label: "Setup", match: (p: string) => p.startsWith("/admin/setup") },
+  // /stats is public but linked only from here — never from a public page.
+  { href: "/stats", label: "Stats", match: () => false },
 ];
 
 export default function AdminNav() {

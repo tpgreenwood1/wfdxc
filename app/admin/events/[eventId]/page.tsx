@@ -59,6 +59,14 @@ export default async function EventPage({
           {event.location && ` · ${event.location}`}
         </p>
         {races.some((r) => r.status === "open") && <AutoRefresh />}
+        {summary.finalised > 0 && (
+          <Link
+            href={`/stats?view=event&event=${event.id}`}
+            className="inline-block text-sm text-blue-600 underline"
+          >
+            Competitor numbers for this event
+          </Link>
+        )}
         <details className="text-sm">
           <summary className="cursor-pointer text-blue-600">Edit event details</summary>
           <form action={updateEventAction} className="mt-2 flex flex-wrap gap-2">

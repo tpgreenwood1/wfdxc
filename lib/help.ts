@@ -142,6 +142,21 @@ export const HELP_GUIDES = {
       "Non-competitive (NC) runners and runners who didn't finish (DNF) aren't scored, don't count for their team, and those races don't count towards the standings.",
     ],
   },
+  stats: {
+    title: "Competitor numbers",
+    summary: "How many children each race and each school brings, across a race day or the season. Counts only — no runner names.",
+    steps: [
+      "Tap Season for the whole season, or Race day to see one event (pick it from the list, then tap Show).",
+      "Runners per school lists any school that dropped first: down at least 3 runners and at least 25% on the previous event.",
+      "Take a screenshot of a single box to send to a school — each box says what it counts and the date.",
+    ],
+    tips: [
+      "Only finalised races count, and only runners who finished — NC and DNF runners are left out.",
+      "\"Change\" only compares races finalised at both events, so a half-finalised race day doesn't look like a drop.",
+      "– means the race isn't finalised yet; ✕ means it was cancelled. A * on an event means some of its races aren't finalised yet.",
+      "Hover over (or long-press) a number to see what it is.",
+    ],
+  },
 } satisfies Record<string, HelpGuide>;
 
 export type HelpTopic = keyof typeof HELP_GUIDES;
@@ -158,3 +173,7 @@ export const HELP_ORDER: HelpTopic[] = [
   "standings",
   "scoring",
 ];
+
+/** Guides opened only from their own page and kept off /help, because /help is public
+ * and the page they describe isn't meant to be found from it (/stats). */
+export const UNLISTED_HELP: HelpTopic[] = ["stats"];
