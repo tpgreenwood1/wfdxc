@@ -16,7 +16,7 @@ export const config = {
     // Everything else the site doesn't serve (/wp-login.php, /.env, ...) — logged as a
     // probe, then passed through to the normal 404. "/" and real sections are skipped.
     // Browsers' own icon/robots requests are skipped too — they're not probes.
-    "/((?!_next/|_vercel/|admin|results|standings|school|submit|hub|help|privacy|favicon\\.ico|robots\\.txt|apple-touch-icon).+)",
+    "/((?!_next/|_vercel/|admin|results|standings|stats|school|submit|hub|help|privacy|favicon\\.ico|robots\\.txt|apple-touch-icon).+)",
   ],
 };
 

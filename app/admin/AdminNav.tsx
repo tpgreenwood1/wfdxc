@@ -19,6 +19,8 @@ const TABS = [
   },
   { href: "/admin/setup", label: "Setup", match: (p: string) => p.startsWith("/admin/setup") },
   { href: "/admin/security", label: "Security", match: (p: string) => p.startsWith("/admin/security") },
+  // /stats is public but linked only from here — never from a public page.
+  { href: "/stats", label: "Stats", match: () => false },
 ];
 
 export default function AdminNav() {
