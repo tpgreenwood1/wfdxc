@@ -79,7 +79,7 @@ export async function recordSecurityEvent(
     if (Math.random() < 0.02) {
       await sql`
         DELETE FROM security_events
-         WHERE last_at < now() - make_interval(days => ${SECURITY_LOG_RETENTION_DAYS})`;
+         WHERE last_at < now() - make_interval(days => ${SECURITY_LOG_RETENTION_DAYS}::int)`;
     }
   });
 }
@@ -96,7 +96,7 @@ export async function isBlocked(
       SELECT count(*)::int AS n FROM access_attempts
        WHERE scope = ${scope} AND ip = ${ip}
          AND school_id IS NOT DISTINCT FROM ${schoolId}::uuid
-         AND at > now() - make_interval(mins => ${FAILURE_WINDOW_MINUTES})`;
+         AND at > now() - make_interval(mins => ${FAILURE_WINDOW_MINUTES}::int)`;
     return (rows[0]?.n as number) >= MAX_DISTINCT_FAILURES;
   } catch (err) {
     console.error("security log: isBlocked failed", err);
