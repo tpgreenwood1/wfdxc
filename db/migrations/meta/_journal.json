@@ -78,6 +78,13 @@
       "when": 1794043383026,
       "tag": "0010_result_status",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796638110026,
+      "tag": "0011_security_log",
+      "breakpoints": true
     }
   ]
 }

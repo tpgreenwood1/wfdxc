@@ -9,7 +9,8 @@ import { getSchoolBySlug } from "@/lib/schools";
 import {
   grantSchoolAccess,
   hasSchoolAccess,
-  isCorrectCode,
+  checkSchoolCode,
+  BLOCKED_MESSAGE,
   requireSchoolAccess,
 } from "@/lib/schoolAccess";
 import {
@@ -91,7 +92,9 @@ export async function unlockSchoolAction(
   const school = await getSchoolBySlug(slug);
   if (!school) return { error: "School not found." };
   const code = String(formData.get("code") ?? "");
-  if (!isCorrectCode(school, code)) {
+  const check = await checkSchoolCode(school, code, `/school/${slug}`);
+  if (check === "blocked") return { error: BLOCKED_MESSAGE };
+  if (check === "wrong") {
     return { error: "That code doesn't match — check it and try again." };
   }
   grantSchoolAccess(school);

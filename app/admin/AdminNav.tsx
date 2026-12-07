@@ -18,6 +18,7 @@ const TABS = [
     match: (p: string) => p.startsWith("/admin/runners") || p.startsWith("/admin/roster"),
   },
   { href: "/admin/setup", label: "Setup", match: (p: string) => p.startsWith("/admin/setup") },
+  { href: "/admin/security", label: "Security", match: (p: string) => p.startsWith("/admin/security") },
 ];
 
 export default function AdminNav() {

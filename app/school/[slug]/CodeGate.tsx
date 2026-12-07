@@ -3,6 +3,7 @@
 import { useFormState, useFormStatus } from "react-dom";
 import { usePathname, useSearchParams } from "next/navigation";
 import { unlockSchoolAction, type UnlockState } from "./actions";
+import { BLOCKED_MESSAGE } from "@/lib/blockedMessage";
 
 function OpenButton() {
   const { pending } = useFormStatus();
@@ -22,13 +23,20 @@ function OpenButton() {
 export default function CodeGate({ slug }: { slug: string }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const cameFromBadLink = searchParams.get("codeError") === "1";
+  const codeError = searchParams.get("codeError");
   // Keep ?event= (e.g. from an old hub link) so they land on the right event once in.
   const event = searchParams.get("event");
   const returnTo = event ? `${pathname}?event=${encodeURIComponent(event)}` : pathname;
   const [state, formAction] = useFormState<UnlockState, FormData>(
     unlockSchoolAction.bind(null, slug),
-    { error: cameFromBadLink ? "That link's code has changed — enter your current school code." : null }
+    {
+      error:
+        codeError === "blocked"
+          ? BLOCKED_MESSAGE
+          : codeError === "1"
+            ? "That link's code has changed — enter your current school code."
+            : null,
+    }
   );
 
   return (

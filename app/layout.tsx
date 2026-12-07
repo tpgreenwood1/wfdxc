@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
 import NavHeader from "./components/NavHeader";
+import SiteAnalytics from "./components/SiteAnalytics";
 
 export const metadata: Metadata = {
   title: "XC League",
@@ -25,6 +26,7 @@ export default function RootLayout({
             Privacy
           </Link>
         </footer>
+        <SiteAnalytics />
       </body>
     </html>
   );

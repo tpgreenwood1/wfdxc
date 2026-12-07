@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { runners, schools } from "@/db/schema";
+import { runners, schoolActivity, schools } from "@/db/schema";
 import { teacherLinkMessage, teacherLinkPath } from "@/lib/schools";
 import CopyLinkButton from "@/app/components/CopyLinkButton";
 import ShareLinkButton from "@/app/components/ShareLinkButton";
@@ -19,15 +19,17 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminSchoolsPage() {
   const db = getDb();
-  const [allSchools, runnerCounts] = await Promise.all([
+  const [allSchools, runnerCounts, activity] = await Promise.all([
     db.select().from(schools).orderBy(schools.name),
     db
       .select({ schoolId: runners.schoolId, count: sql<number>`count(*)::int` })
       .from(runners)
       .where(isNull(runners.retiredAt))
       .groupBy(runners.schoolId),
+    db.select().from(schoolActivity),
   ]);
   const countBySchool = new Map(runnerCounts.map((r) => [r.schoolId, r.count]));
+  const lastSeenBySchool = new Map(activity.map((a) => [a.schoolId, a.lastSeenAt]));
 
   return (
     <main className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
@@ -65,6 +67,9 @@ export default async function AdminSchoolsPage() {
                 >
                   {countBySchool.get(s.id) ?? 0} runners
                 </Link>
+                <span className="text-sm text-gray-500">
+                  {formatLastSeen(lastSeenBySchool.get(s.id))}
+                </span>
               </div>
               <details className="text-sm">
                 <summary className="cursor-pointer text-gray-600">More…</summary>
@@ -119,4 +124,18 @@ export default async function AdminSchoolsPage() {
       </form>
     </main>
   );
+}
+
+/** When a teacher last had the school's pages open (lib/securityLog.ts). */
+function formatLastSeen(at: Date | undefined): string {
+  if (!at) return "No teacher visits recorded yet";
+  const when = at.toLocaleString("en-GB", {
+    timeZone: "Europe/London",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `Teacher last seen ${when}`;
 }

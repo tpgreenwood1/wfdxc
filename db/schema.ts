@@ -8,6 +8,7 @@ import {
   date,
   unique,
   check,
+  index,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -328,4 +329,63 @@ export const publishedTeamResults = pgTable("published_team_results", {
   publishedAt: timestamp("published_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
+});
+
+// ---------------------------------------------------------------------------------
+// Security log, guessing limit and school "last seen" (lib/securityLog.ts).
+// These hold IP addresses, so db:backup leaves them out (EXCLUDED_TABLES in
+// scripts/backup-db.ts) and db:restore ignores them. No foreign keys on purpose:
+// restore TRUNCATEs schools, which a reference from here would block.
+// ---------------------------------------------------------------------------------
+
+/** One row per (day, kind, ip, path, school) with a counter, so a bot hammering a
+ * URL grows `count` rather than the table. Trimmed after 90 days. */
+export const securityEvents = pgTable(
+  "security_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    day: date("day").notNull(),
+    kind: text("kind").notNull(),
+    ip: text("ip").notNull(),
+    country: text("country"),
+    userAgent: text("user_agent"),
+    path: text("path").notNull(),
+    schoolId: uuid("school_id"),
+    count: integer("count").notNull().default(1),
+    firstAt: timestamp("first_at", { withTimezone: true }).notNull().defaultNow(),
+    lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    bucket: unique("security_events_bucket")
+      .on(t.day, t.kind, t.ip, t.path, t.schoolId)
+      .nullsNotDistinct(),
+    lastAtIdx: index("security_events_last_at_idx").on(t.lastAt),
+  })
+);
+
+/** Failed admin sign-ins / school codes, one row per distinct attempt (a hash, never
+ * the attempt itself), for the guessing limit. Cleared on success, on a new school
+ * code, or by the admin's Unblock button; rows over a day old are deleted. */
+export const accessAttempts = pgTable(
+  "access_attempts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    scope: text("scope").notNull(), // 'admin' | 'school'
+    schoolId: uuid("school_id"),
+    ip: text("ip").notNull(),
+    attemptHash: text("attempt_hash").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    distinctAttempt: unique("access_attempts_distinct")
+      .on(t.scope, t.schoolId, t.ip, t.attemptHash)
+      .nullsNotDistinct(),
+    atIdx: index("access_attempts_at_idx").on(t.at),
+  })
+);
+
+/** When a teacher last had a school page open (throttled to one write per 10 min). */
+export const schoolActivity = pgTable("school_activity", {
+  schoolId: uuid("school_id").primaryKey(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
 });

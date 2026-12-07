@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { recordSecurityEvent, requestInfo } from "@/lib/securityLog";
 import { resolveToken } from "@/lib/tokens";
 import { getResultsForSchoolInRace, getRunnerRaceHints, getSchoolRoster } from "@/lib/results";
 import { raceLabel } from "@/lib/raceLabels";
@@ -21,7 +23,11 @@ export default async function SubmitPage({
   params: { token: string };
 }) {
   const ctx = await resolveToken(params.token);
-  if (!ctx) notFound();
+  if (!ctx) {
+    // Logged as /submit/[token] — never the token itself.
+    await recordSecurityEvent(requestInfo(headers(), "/submit/[token]"), "token_invalid");
+    notFound();
+  }
 
   const [existingResults, roster, raceHints] = await Promise.all([
     getResultsForSchoolInRace(ctx.raceId, ctx.schoolId),

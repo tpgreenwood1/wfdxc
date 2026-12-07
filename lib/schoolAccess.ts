@@ -1,7 +1,17 @@
 import { timingSafeEqual } from "crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { BLOCKED_MESSAGE } from "./blockedMessage";
 import { getSchoolBySlug, normaliseAccessCode, type School } from "./schools";
+import {
+  attemptHash,
+  clearFailedAttempts,
+  isBlocked,
+  recordFailedAttempt,
+  recordSecurityEvent,
+  requestInfo,
+  touchSchoolActivity,
+} from "./securityLog";
 
 /**
  * Teacher access to /school/[slug] is a plain cookie holding the school's current
@@ -27,6 +37,44 @@ export function isCorrectCode(school: School, input: string): boolean {
   return codesMatch(normaliseAccessCode(input), school.accessCode);
 }
 
+export { BLOCKED_MESSAGE };
+
+export type CodeCheck = "ok" | "wrong" | "blocked";
+
+/** Every place a teacher types or follows a school code goes through here: applies
+ * the guessing limit (distinct wrong codes per IP per school — see
+ * lib/securityRules.ts) and records the outcome in the security log. A blocked IP is
+ * refused even with the right code; a new code or the admin's Unblock clears it. */
+export async function checkSchoolCode(
+  school: School,
+  input: string,
+  path: string,
+  requestHeaders: { get(name: string): string | null } = headers()
+): Promise<CodeCheck> {
+  const info = requestInfo(requestHeaders, path);
+  if (await isBlocked("school", info.ip, school.id)) {
+    await recordSecurityEvent(info, "school_code_blocked", school.id);
+    return "blocked";
+  }
+  if (isCorrectCode(school, input)) {
+    await Promise.all([
+      recordSecurityEvent(info, "school_unlocked", school.id),
+      clearFailedAttempts({ scope: "school", ip: info.ip, schoolId: school.id }),
+    ]);
+    return "ok";
+  }
+  await Promise.all([
+    recordSecurityEvent(info, "school_code_wrong", school.id),
+    recordFailedAttempt(
+      "school",
+      info.ip,
+      await attemptHash(`${school.id}:${normaliseAccessCode(input)}`),
+      school.id
+    ),
+  ]);
+  return "wrong";
+}
+
 export function hasSchoolAccess(school: School): boolean {
   const value = cookies().get(accessCookieName(school.id))?.value;
   return !!value && codesMatch(value, school.accessCode);
@@ -35,6 +83,9 @@ export function hasSchoolAccess(school: School): boolean {
 /** For server actions: resolves the school and throws unless this device is unlocked. */
 export async function requireSchoolAccess(slug: string): Promise<School> {
   const school = await getSchoolBySlug(slug);
+  if (school && !hasSchoolAccess(school)) {
+    await recordSecurityEvent(requestInfo(headers(), `/school/${slug}`), "school_access_expired", school.id);
+  }
   if (!school || !hasSchoolAccess(school)) {
     throw new Error("Your access to this school has expired — reload the page and enter your school code.");
   }
@@ -48,7 +99,9 @@ export async function loadSchoolForPage(
 ): Promise<{ school: School; hasAccess: boolean }> {
   const school = await getSchoolBySlug(slug);
   if (!school) notFound();
-  return { school, hasAccess: hasSchoolAccess(school) };
+  const hasAccess = hasSchoolAccess(school);
+  if (hasAccess) await touchSchoolActivity(school.id);
+  return { school, hasAccess };
 }
 
 type CookieWriter = {

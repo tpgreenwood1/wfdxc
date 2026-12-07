@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSchoolBySlug } from "@/lib/schools";
-import { grantSchoolAccess, isCorrectCode } from "@/lib/schoolAccess";
+import { checkSchoolCode, grantSchoolAccess } from "@/lib/schoolAccess";
 
 export const dynamic = "force-dynamic";
 
@@ -16,9 +16,11 @@ export async function GET(
   }
 
   const code = request.nextUrl.searchParams.get("code") ?? "";
-  if (!isCorrectCode(school, code)) {
+  const check = await checkSchoolCode(school, code, request.nextUrl.pathname, request.headers);
+  if (check !== "ok") {
+    const codeError = check === "blocked" ? "blocked" : "1";
     return NextResponse.redirect(
-      new URL(`/school/${school.slug}?codeError=1`, request.url)
+      new URL(`/school/${school.slug}?codeError=${codeError}`, request.url)
     );
   }
 

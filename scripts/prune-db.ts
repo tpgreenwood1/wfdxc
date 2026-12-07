@@ -9,6 +9,7 @@ import {
   resultsCutoff,
   type SeasonSpan,
 } from "../lib/retention";
+import { SECURITY_LOG_RETENTION_DAYS } from "../lib/securityRules";
 
 /**
  * Applies the privacy notice's retention rules (lib/retention.ts). Run it at the start
@@ -25,6 +26,9 @@ import {
  *    published rows keep the frozen name and lose the link to the runner (ON DELETE SET
  *    NULL), so past public results and standings are unchanged. Races that lost a live
  *    result this way are marked pruned_at so they're never republished from what's left.
+ *
+ * 3. Security-log rows older than 90 days (the site also trims these itself as it goes),
+ *    stale guessing-limit attempts, and "last seen" rows for deleted schools.
  *
  * Everything happens in one transaction. Schools are never touched.
  */
@@ -77,6 +81,33 @@ async function main() {
 /** Does the deletes inside the caller's transaction and reports them; returns whether
  * anything was removed. */
 async function prune(client: PoolClient, today: string): Promise<boolean> {
+  const changed = await pruneResultsAndRunners(client, today);
+  return (await pruneSecurityLog(client)) || changed;
+}
+
+async function pruneSecurityLog(client: PoolClient): Promise<boolean> {
+  console.log(`
+Security log (older than ${SECURITY_LOG_RETENTION_DAYS} days):`);
+  const { rowCount: events } = await client.query(
+    `DELETE FROM security_events WHERE last_at < now() - make_interval(days => $1)`,
+    [SECURITY_LOG_RETENTION_DAYS]
+  );
+  const { rowCount: attempts } = await client.query(
+    `DELETE FROM access_attempts WHERE at < now() - interval '1 day'`
+  );
+  const { rowCount: activity } = await client.query(
+    `DELETE FROM school_activity a WHERE NOT EXISTS (SELECT 1 FROM schools s WHERE s.id = a.school_id)`
+  );
+  const total = (events ?? 0) + (attempts ?? 0) + (activity ?? 0);
+  console.log(
+    total === 0
+      ? "  none"
+      : `  ${events} log rows, ${attempts} old sign-in attempts, ${activity} last-seen rows for deleted schools`
+  );
+  return total > 0;
+}
+
+async function pruneResultsAndRunners(client: PoolClient, today: string): Promise<boolean> {
   let changed = false;
 
   // 1. Results older than the retention period, by event date.

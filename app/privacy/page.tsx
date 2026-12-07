@@ -69,11 +69,20 @@ const SECTIONS: { title: string; blocks: Block[] }[] = [
     ],
   },
   {
+    title: "Website usage and security",
+    blocks: [
+      "We count visits to pages on this site using our hosting provider's privacy-friendly analytics. It doesn't use cookies, doesn't identify individual visitors, and never records school codes or entry links.",
+      "To protect the site from misuse, we keep a security log of sign-in attempts to the teacher and organiser areas and of requests for pages that don't exist. Each entry records the time, the internet (IP) address, the approximate country and the type of browser. Too many wrong codes from one address are temporarily refused.",
+      "The site uses cookies only to remember that a phone has been unlocked with a school code, and to remember the organiser's sign-in. There are no advertising or tracking cookies.",
+    ],
+  },
+  {
     title: "How long we keep information",
     blocks: [
       "A child's reusable runner record is removed if they have not competed in the league during the previous league season.",
       "Race and league results are normally retained for three years so that recent league history remains available and result queries can be resolved.",
       "After three years, identifiable results are deleted or anonymised.",
+      "Security log entries are deleted after 90 days and are not included in our backups.",
     ],
   },
   {

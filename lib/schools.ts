@@ -2,6 +2,7 @@ import { randomInt } from "crypto";
 import { eq, like } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { schools } from "@/db/schema";
+import { clearFailedAttempts } from "./securityLog";
 
 // No 0/O, 1/I/L — codes get read out loud and typed on a phone keyboard.
 export const ACCESS_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -76,11 +77,13 @@ export async function getSchoolById(id: string): Promise<School | null> {
 }
 
 /** Issues a new code, which also logs out every device unlocked with the old one
- * (see lib/schoolAccess.ts). */
+ * (see lib/schoolAccess.ts), and lifts any guessing-limit block on the school — the
+ * race-day way back in for a teacher whose network got blocked. */
 export async function regenerateAccessCode(schoolId: string): Promise<string> {
   const db = getDb();
   const accessCode = generateAccessCode();
   await db.update(schools).set({ accessCode }).where(eq(schools.id, schoolId));
+  await clearFailedAttempts({ scope: "school", schoolId });
   return accessCode;
 }
 

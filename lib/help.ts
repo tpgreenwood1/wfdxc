@@ -39,6 +39,7 @@ export const HELP_GUIDES = {
     tips: [
       "If the link you were sent opens the page without asking, you're already in.",
       "If your code stops working, the organiser may have changed it — ask them for the new one.",
+      "If it says too many wrong codes have been tried, ask the organiser to unblock you — you won't need a new code.",
     ],
   },
   races: {

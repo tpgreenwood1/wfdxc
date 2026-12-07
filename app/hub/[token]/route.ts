@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { resolveHubToken } from "@/lib/hubTokens";
 import { getSchoolById } from "@/lib/schools";
+import { recordSecurityEvent, requestInfo } from "@/lib/securityLog";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export async function GET(
   const ctx = await resolveHubToken(params.token);
   const school = ctx ? await getSchoolById(ctx.schoolId) : null;
   if (!ctx || !school) {
+    await recordSecurityEvent(requestInfo(request.headers, "/hub/[token]"), "token_invalid");
     return new NextResponse(
       "This link isn't valid any more — ask the league organiser for your school's link.",
       { status: 404 }

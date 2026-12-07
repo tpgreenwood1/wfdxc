@@ -30,6 +30,12 @@ export type BackupFile = {
   tables: Record<string, Record<string, unknown>[]>;
 };
 
+/** Never backed up or restored: the security log, guessing-limit attempts and school
+ * "last seen" hold IP addresses and aren't needed to rebuild the league. Leaving them
+ * out of listSchema keeps restore's schema check, wipe and reload away from them too,
+ * so backups from before they existed still restore. */
+export const EXCLUDED_TABLES = new Set(["security_events", "access_attempts", "school_activity"]);
+
 export async function listSchema(client: { query: Pool["query"] }) {
   const { rows } = await client.query<{ table_name: string; column_name: string; udt_name: string }>(
     `SELECT c.table_name, c.column_name, c.udt_name
@@ -41,6 +47,7 @@ export async function listSchema(client: { query: Pool["query"] }) {
   );
   const schema: Record<string, string[]> = {};
   for (const r of rows) {
+    if (EXCLUDED_TABLES.has(r.table_name)) continue;
     (schema[r.table_name] ??= []).push(`${r.column_name}:${r.udt_name}`);
   }
   return schema;
