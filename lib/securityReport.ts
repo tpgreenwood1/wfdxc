@@ -15,6 +15,7 @@ export type KindTotal = { kind: SecurityEventKind; total: number; ips: number };
 export type AdminRow = { day: string; kind: SecurityEventKind; ip: string; country: string | null; userAgent: string | null; count: number };
 export type SchoolRow = { school: string; unlocked: number; wrong: number; blocked: number; expired: number; ips: number };
 export type ProbePath = { path: string; total: number; ips: number };
+export type LogSize = { events: number; attempts: number; bytes: number; today: number };
 export type ProbeIp = { ip: string; country: string | null; userAgent: string | null; total: number; paths: number };
 
 async function rows<T>(query: ReturnType<typeof sql>): Promise<T[]> {
@@ -25,7 +26,7 @@ async function rows<T>(query: ReturnType<typeof sql>): Promise<T[]> {
 export async function getSecurityReport() {
   // ::int matters: an untyped parameter makes Postgres read this as date - date.
   const since = sql`(now() AT TIME ZONE 'Europe/London')::date - ${REPORT_DAYS}::int`;
-  const [blocked, totals, admin, schoolCodes, probePaths, probeIps] = await Promise.all([
+  const [blocked, totals, admin, schoolCodes, probePaths, probeIps, [size]] = await Promise.all([
     rows<Blocked>(sql`
       SELECT a.scope, a.ip, a.school_id AS "schoolId", s.name AS school,
              count(*)::int AS tries, max(a.at) AS "lastAt"
@@ -63,6 +64,13 @@ export async function getSecurityReport() {
              sum(count)::int AS total, count(DISTINCT path)::int AS paths
         FROM security_events WHERE day >= ${since} AND kind = 'probe'
        GROUP BY ip ORDER BY total DESC LIMIT 15`),
+    rows<LogSize>(sql`
+      SELECT (SELECT count(*) FROM security_events)::int AS events,
+             (SELECT count(*) FROM access_attempts)::int AS attempts,
+             (SELECT count(*) FROM security_events
+               WHERE day = (now() AT TIME ZONE 'Europe/London')::date)::int AS today,
+             (pg_total_relation_size('security_events') + pg_total_relation_size('access_attempts')
+               + pg_total_relation_size('school_activity'))::bigint::float8 AS bytes`),
   ]);
-  return { blocked, totals, admin, schoolCodes, probePaths, probeIps };
+  return { blocked, totals, admin, schoolCodes, probePaths, probeIps, size };
 }

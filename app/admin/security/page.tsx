@@ -1,5 +1,8 @@
 import {
+  DAILY_NEW_ROW_CAP,
   FAILURE_WINDOW_MINUTES,
+  OVER_LIMIT,
+  PROBE_RETENTION_DAYS,
   MAX_DISTINCT_FAILURES,
   SECURITY_EVENT_LABELS,
   SECURITY_LOG_RETENTION_DAYS,
@@ -10,15 +13,22 @@ import { unblockAction } from "./actions";
 export const dynamic = "force-dynamic";
 
 export default async function SecurityPage() {
-  const { blocked, totals, admin, schoolCodes, probePaths, probeIps } = await getSecurityReport();
+  const { blocked, totals, admin, schoolCodes, probePaths, probeIps, size } = await getSecurityReport();
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6">
       <div>
         <h1 className="text-2xl font-bold">Security</h1>
         <p className="text-sm text-gray-600">
-          The last {DAYS} days. Log entries are kept for {SECURITY_LOG_RETENTION_DAYS} days and
-          are never included in backups. Page-view numbers are in Vercel → Analytics.
+          The last {DAYS} days. Log entries are kept for {SECURITY_LOG_RETENTION_DAYS} days
+          ({PROBE_RETENTION_DAYS} for probes) and are never included in backups. Page-view
+          numbers are in Vercel → Analytics.
+        </p>
+        <p className="text-sm text-gray-600">
+          Log size: {size.events.toLocaleString("en-GB")} entries,{" "}
+          {(size.bytes / 1048576).toFixed(1)} MB. Today {size.today} of {DAILY_NEW_ROW_CAP} new
+          entries used — after that, new IPs and paths are counted together as
+          &ldquo;{OVER_LIMIT}&rdquo; so a flood of bot traffic can&apos;t fill the database.
         </p>
       </div>
 

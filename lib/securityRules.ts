@@ -10,6 +10,22 @@ export const MAX_DISTINCT_FAILURES = 10;
 export const FAILURE_WINDOW_MINUTES = 60;
 /** security_events rows older than this are deleted (auto-trim and db:prune). */
 export const SECURITY_LOG_RETENTION_DAYS = 90;
+/** Probes are the bulk of the log and the least useful later, so they go sooner. */
+export const PROBE_RETENTION_DAYS = 30;
+
+/**
+ * Storage guard (Neon space is limited): at most this many new security_events rows a
+ * day. After that, a new (kind, ip, path) is folded into one OVER_LIMIT row per kind
+ * and school — still counted, just without the IP/path detail — while rows that
+ * already exist keep counting. Caps the log at roughly
+ * DAILY_NEW_ROW_CAP × retention × ~450 bytes (about 20 MB) even under a flood.
+ */
+export const DAILY_NEW_ROW_CAP = 500;
+export const OVER_LIMIT = "(over daily limit)";
+/** access_attempts is also trimmed to this many rows, oldest first (~2 MB). */
+export const MAX_ATTEMPT_ROWS = 5000;
+/** Browser descriptions are cut to this many characters. */
+export const USER_AGENT_MAX = 150;
 
 export type SecurityEventKind =
   | "admin_access" // successful admin sign-in, at most once per device per day

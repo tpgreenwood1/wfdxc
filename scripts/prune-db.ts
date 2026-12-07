@@ -9,7 +9,7 @@ import {
   resultsCutoff,
   type SeasonSpan,
 } from "../lib/retention";
-import { SECURITY_LOG_RETENTION_DAYS } from "../lib/securityRules";
+import { PROBE_RETENTION_DAYS, SECURITY_LOG_RETENTION_DAYS } from "../lib/securityRules";
 
 /**
  * Applies the privacy notice's retention rules (lib/retention.ts). Run it at the start
@@ -27,7 +27,7 @@ import { SECURITY_LOG_RETENTION_DAYS } from "../lib/securityRules";
  *    NULL), so past public results and standings are unchanged. Races that lost a live
  *    result this way are marked pruned_at so they're never republished from what's left.
  *
- * 3. Security-log rows older than 90 days (the site also trims these itself as it goes),
+ * 3. Security-log rows older than 90 days, probes older than 30 (the site also trims these itself as it goes),
  *    stale guessing-limit attempts, and "last seen" rows for deleted schools.
  *
  * Everything happens in one transaction. Schools are never touched.
@@ -86,11 +86,15 @@ async function prune(client: PoolClient, today: string): Promise<boolean> {
 }
 
 async function pruneSecurityLog(client: PoolClient): Promise<boolean> {
-  console.log(`
-Security log (older than ${SECURITY_LOG_RETENTION_DAYS} days):`);
+  console.log(
+    `
+Security log (older than ${SECURITY_LOG_RETENTION_DAYS} days, probes older than ${PROBE_RETENTION_DAYS}):`
+  );
   const { rowCount: events } = await client.query(
-    `DELETE FROM security_events WHERE last_at < now() - make_interval(days => $1)`,
-    [SECURITY_LOG_RETENTION_DAYS]
+    `DELETE FROM security_events
+      WHERE last_at < now() - make_interval(days => $1::int)
+         OR (kind = 'probe' AND last_at < now() - make_interval(days => $2::int))`,
+    [SECURITY_LOG_RETENTION_DAYS, PROBE_RETENTION_DAYS]
   );
   const { rowCount: attempts } = await client.query(
     `DELETE FROM access_attempts WHERE at < now() - interval '1 day'`

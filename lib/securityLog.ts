@@ -1,8 +1,13 @@
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import {
+  DAILY_NEW_ROW_CAP,
   FAILURE_WINDOW_MINUTES,
+  MAX_ATTEMPT_ROWS,
   MAX_DISTINCT_FAILURES,
+  OVER_LIMIT,
+  PROBE_RETENTION_DAYS,
   SECURITY_LOG_RETENTION_DAYS,
+  USER_AGENT_MAX,
   cleanPath,
   clientIp,
   leagueDay,
@@ -43,7 +48,7 @@ export function requestInfo(headers: HeaderReader, path: string): RequestInfo {
   return {
     ip: clientIp(headers),
     country: truncate(headers.get("x-vercel-ip-country"), 8),
-    userAgent: truncate(headers.get("user-agent"), 300),
+    userAgent: truncate(headers.get("user-agent"), USER_AGENT_MAX),
     path: cleanPath(path),
   };
 }
@@ -58,7 +63,10 @@ async function quietly(what: string, fn: () => Promise<unknown>): Promise<void> 
   }
 }
 
-/** Adds one to today's counter for (kind, ip, path, school). */
+/** Adds one to today's counter for (kind, ip, path, school) — or, once the day has
+ * DAILY_NEW_ROW_CAP rows and this would be a new one, to that kind/school's
+ * OVER_LIMIT row instead (see lib/securityRules.ts). One statement, so it's one
+ * round trip; the day count uses the bucket index (day is its first column). */
 export async function recordSecurityEvent(
   info: RequestInfo,
   kind: SecurityEventKind,
@@ -67,21 +75,43 @@ export async function recordSecurityEvent(
   await quietly(`record ${kind}`, async () => {
     const sql = db();
     await sql`
+      WITH v AS (
+        SELECT ${leagueDay()}::date AS day, ${kind}::text AS kind, ${info.ip}::text AS ip,
+               ${info.path}::text AS path, ${schoolId}::uuid AS school_id
+      ), fold AS (
+        SELECT NOT EXISTS (
+                 SELECT 1 FROM security_events e
+                  WHERE e.day = v.day AND e.kind = v.kind AND e.ip = v.ip AND e.path = v.path
+                    AND e.school_id IS NOT DISTINCT FROM v.school_id)
+               AND (SELECT count(*) FROM security_events e WHERE e.day = v.day) >= ${DAILY_NEW_ROW_CAP}::int
+               AS over
+          FROM v
+      )
       INSERT INTO security_events (day, kind, ip, country, user_agent, path, school_id)
-      VALUES (${leagueDay()}::date, ${kind}, ${info.ip}, ${info.country}, ${info.userAgent},
-              ${info.path}, ${schoolId}::uuid)
+      SELECT v.day, v.kind,
+             CASE WHEN fold.over THEN ${OVER_LIMIT}::text ELSE v.ip END,
+             CASE WHEN fold.over THEN NULL ELSE ${info.country}::text END,
+             CASE WHEN fold.over THEN NULL ELSE ${info.userAgent}::text END,
+             CASE WHEN fold.over THEN ${OVER_LIMIT}::text ELSE v.path END,
+             v.school_id
+        FROM v, fold
       ON CONFLICT ON CONSTRAINT security_events_bucket DO UPDATE
         SET count = security_events.count + 1,
             last_at = now(),
             country = EXCLUDED.country,
             user_agent = EXCLUDED.user_agent`;
-    // Self-trimming, so the 90-day promise holds between db:prune runs.
-    if (Math.random() < 0.02) {
-      await sql`
-        DELETE FROM security_events
-         WHERE last_at < now() - make_interval(days => ${SECURITY_LOG_RETENTION_DAYS}::int)`;
-    }
+    // Self-trimming, so the retention promise holds between db:prune runs.
+    if (Math.random() < 0.02) await trimSecurityEvents();
   });
+}
+
+/** Deletes probes after PROBE_RETENTION_DAYS and everything else after
+ * SECURITY_LOG_RETENTION_DAYS. */
+export async function trimSecurityEvents(): Promise<void> {
+  await db()`
+    DELETE FROM security_events
+     WHERE last_at < now() - make_interval(days => ${SECURITY_LOG_RETENTION_DAYS}::int)
+        OR (kind = 'probe' AND last_at < now() - make_interval(days => ${PROBE_RETENTION_DAYS}::int))`;
 }
 
 /** True once this IP has tried too many different wrong codes/passwords recently
@@ -118,7 +148,11 @@ export async function recordFailedAttempt(
       INSERT INTO access_attempts (scope, school_id, ip, attempt_hash)
       VALUES (${scope}, ${schoolId}::uuid, ${ip}, ${attemptHash})
       ON CONFLICT ON CONSTRAINT access_attempts_distinct DO UPDATE SET at = now()`;
-    await sql`DELETE FROM access_attempts WHERE at < now() - interval '1 day'`;
+    // Over a day old, or beyond the newest MAX_ATTEMPT_ROWS (storage guard).
+    await sql`
+      DELETE FROM access_attempts
+       WHERE at < now() - interval '1 day'
+          OR id IN (SELECT id FROM access_attempts ORDER BY at DESC OFFSET ${MAX_ATTEMPT_ROWS}::int)`;
   });
 }
 

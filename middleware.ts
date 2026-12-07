@@ -63,7 +63,9 @@ async function adminAuth(request: NextRequest, event: NextFetchEvent, path: stri
     return NextResponse.next(); // fast path: already signed in and logged today
   }
 
-  const info = requestInfo(request.headers, path);
+  // Always "/admin", not the requested path: wrong passwords sent to made-up
+  // /admin/... URLs would otherwise each create a new log row.
+  const info = requestInfo(request.headers, "/admin");
   // Checked before the password counts, so a blocked guesser can't land the right one.
   if (await isBlocked("admin", info.ip)) {
     event.waitUntil(recordSecurityEvent(info, "admin_blocked"));
@@ -76,7 +78,7 @@ async function adminAuth(request: NextRequest, event: NextFetchEvent, path: stri
   if (userOk && passwordOk) {
     event.waitUntil(
       Promise.all([
-        recordSecurityEvent({ ...info, path: "" }, "admin_access"),
+        recordSecurityEvent(info, "admin_access"),
         clearFailedAttempts({ scope: "admin", ip: info.ip }),
       ])
     );

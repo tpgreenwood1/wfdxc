@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  DAILY_NEW_ROW_CAP,
+  MAX_ATTEMPT_ROWS,
+  PROBE_RETENTION_DAYS,
+  SECURITY_LOG_RETENTION_DAYS,
   cleanPath,
   clientIp,
   leagueDay,
@@ -121,5 +125,21 @@ describe("backups", () => {
     const schema = await listSchema(client as any);
     expect(Object.keys(schema)).toEqual(["schools"]);
     expect([...EXCLUDED_TABLES].sort()).toEqual(["access_attempts", "school_activity", "security_events"]);
+  });
+});
+
+describe("storage guard", () => {
+  // Measured on Neon: ~450 bytes per security_events row including indexes.
+  const BYTES_PER_ROW = 450;
+  const MB = 1024 * 1024;
+
+  it("keeps the worst-case log size within the storage budget (~25 MB)", () => {
+    const worstCase =
+      DAILY_NEW_ROW_CAP * SECURITY_LOG_RETENTION_DAYS * BYTES_PER_ROW + MAX_ATTEMPT_ROWS * BYTES_PER_ROW;
+    expect(worstCase / MB).toBeLessThan(25);
+  });
+
+  it("drops probes sooner than sign-in events", () => {
+    expect(PROBE_RETENTION_DAYS).toBeLessThan(SECURITY_LOG_RETENTION_DAYS);
   });
 });
